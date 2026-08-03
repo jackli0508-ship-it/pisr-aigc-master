@@ -1,0 +1,76 @@
+# PISR styling and matching
+
+## Contents
+
+1. Look hierarchy
+2. Outfit construction
+3. Model fit
+4. Scene fit
+5. Matching constraints
+6. Failure conditions
+
+## 1. Look hierarchy
+
+Choose one hero product per look. Give it the clearest silhouette or graphic
+read and make supporting pieces quieter. Do not combine several products that
+all demand attention unless deliberate maximalism is part of the brief.
+
+## 2. Outfit construction
+
+A normal full look contains one top, one bottom, one pair of shoes, and optional
+outerwear or accessories. Evaluate:
+
+- silhouette balance: volume, length, rise, hem, shoulder, and footwear mass;
+- body proportion: where visual weight sits and whether the look supports the
+  model's proportions;
+- color hierarchy: dominant, supporting, and accent colors;
+- graphic density: placement, scale, and competition between logos or prints;
+- material relationship: weight, sheen, texture, season, and drape;
+- layering: believable order, opening, overlap, and visibility of the hero;
+- context: formality, subculture, activity, weather, and location credibility.
+
+Preserve the product rather than altering it to rescue a weak outfit. If a
+combination only works after changing color, crop, silhouette, or construction,
+reject the combination.
+
+## 3. Model fit
+
+Match the look to the model's proportions, presentation, grooming, and visual
+identity. Use product sizing or gender labels only as evidence, not as a reason
+to stereotype. The decisive question is whether the supplied product can be
+fitted naturally while remaining recognizable.
+
+Avoid a model/look match when the hero product becomes illegible, the required
+layering conflicts with body placement, or the model reference is insufficient
+for the scene's crop and face angle.
+
+## 4. Scene fit
+
+Check whether the look is credible under the scene's action, weather, location,
+lighting, crop, and social context. Every assigned product must have a visible,
+replaceable target region inside the source crop. Omit shoes when both feet are
+outside the frame, even when the shoes would only be supporting pieces. Do not
+assign a back-graphic hero to a front-only pose.
+
+## 5. Matching constraints
+
+Use `compatible_model_ids` and `compatible_scene_ids` as hard constraints. An
+empty list means unrestricted. Use tags as soft hints only; examples include
+`lean`, `oversized`, `graphic`, `refined`, `sport`, `interior`, `night-flash`,
+or `full-body`.
+
+Prefer explicit pairings when the creative choice is deliberate. Otherwise
+balance reuse of scenes, models, looks, and products while rewarding tag
+agreement. Never invent new looks or scene variants merely to satisfy a count.
+
+## 6. Failure conditions
+
+Reject or revise a look when:
+
+- there is no clear hero or several graphics collide;
+- silhouette and layering obscure product construction;
+- product color or material conflicts with the intended visual hierarchy;
+- the source pose hides the hero product or makes the replacement implausible;
+- an assigned product is completely outside the source crop;
+- the look does not fit the scene's physical or social context;
+- success would require redesigning a supplied product.

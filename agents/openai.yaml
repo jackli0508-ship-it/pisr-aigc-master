@@ -1,0 +1,4 @@
+interface:
+  display_name: "PISR AIGC Master"
+  short_description: "Plan PISR sourcing, styling, matching, and replacement"
+  default_prompt: "Use $pisr-aigc-master to source references, style the model, match the scene, and build a source-led replacement plan."
