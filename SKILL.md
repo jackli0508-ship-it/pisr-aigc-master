@@ -1,6 +1,6 @@
 ---
 name: pisr-aigc-master
-description: "Source, normalize, style, and plan PISR fashion-image transformations from model cards, person-containing scene references, and product URLs or local product assets. Use when Codex must find and qualify source scenes or reference views, describe model identities, curate coherent outfits, choose hero products, match models and looks to scenes, define locked-composition or vibe-reference behavior, map exact person-and-garment replacements, or produce plan.json/current-assets.json for PISR Lovart, ratio adjustment, and naming workflows."
+description: "Source, normalize, style, and plan PISR fashion-image transformations from model cards, person-containing scene references, and product URLs or local product assets, then route generation to either Lovart or ChatGPT native Image after an explicit user choice. Use when Codex must find and qualify source scenes or reference views, describe model identities, curate coherent outfits, choose hero products, match models and looks to scenes, define locked-composition or vibe-reference behavior, map exact person-and-garment replacements, or produce plan.json/current-assets.json for downstream generation, ratio adjustment, and naming workflows."
 ---
 
 # PISR AIGC Master
@@ -9,17 +9,37 @@ Own the creative planning layer for source-driven PISR fashion images:
 
 `qualified scene + selected model identity + curated look -> one replacement plan`
 
-Do not generate images in this skill. Hand the completed plan and task-specific
-prompt block to `pisr-aigc-lovart`, which owns Lovart execution and the technical
-quality block.
+Keep planning backend-neutral. Before generation, route the completed plan and
+task-specific prompt block to the user-selected executor: `pisr-aigc-lovart`
+for Lovart or `imagegen` for ChatGPT native Image.
+
+## Generation-backend choice
+
+For every new invocation that includes image generation, determine whether the
+user already selected a backend. If not, pause before task-specific work and
+ask the user to make this explicit choice:
+
+1. **Lovart** — use the existing Lovart API workflow, GPT Image 2 High,
+   reference uploads, batch concurrency, resumable threads, and Lovart QA.
+2. **ChatGPT native Image** — use the native `imagegen` capability directly;
+   do not use Lovart credentials, projects, threads, or API calls.
+
+Do not silently default to Lovart based on prior tasks. Do not ask again when
+the current request already names a backend. Planning-only requests do not
+require a backend choice. When resuming an existing generation, retain its
+original backend unless the user explicitly requests a switch.
 
 ## Responsibility boundary
 
 - This skill owns sourcing, asset roles, model description, product analysis,
   outfit curation, hero-product choice, model/look/scene matching, attachment
-  order, replacement semantics, and planning metadata.
+  order, replacement semantics, planning metadata, and the backend-selection
+  checkpoint.
 - `pisr-aigc-lovart` owns credentials, uploads, model selection, native 2K,
-  threads, concurrency, retries, downloads, technical QA, and delivery.
+  threads, concurrency, retries, downloads, technical QA, and delivery only
+  when the user selects Lovart.
+- `imagegen` owns native image generation and editing when the user selects
+  ChatGPT native Image. Read and follow that skill before generating.
 - `pisr-aigc-ratio-adjustment` owns crops and Lovart Canvas Expand after the
   source-led master is generated.
 - `pisr-aigc-naming` owns final filenames from authoritative product metadata.
@@ -39,7 +59,8 @@ state in `run/` and final user-facing assets in `results/`.
 When resuming the same task, reuse its original folder and original date; do
 not rename it to the current date. Pass the exact task folder to downstream
 skills. `pisr-aigc-lovart` and `pisr-aigc-naming` must not create or rename a
-second total task folder for that workflow.
+second total task folder for that workflow, and `imagegen` must write into the
+folder already established by this skill.
 
 Read [sourcing.md](references/sourcing.md) whenever references must be found,
 downloaded, or qualified. Read [styling-and-matching.md](references/styling-and-matching.md)
@@ -63,36 +84,43 @@ retain the source URL and official product name as lineage.
 
 ## Workflow
 
-1. Resolve an existing task folder when resuming, or create the dated total
+1. Resolve the generation-backend choice. If generation is requested and the
+   user has not already chosen, ask for the explicit Lovart versus ChatGPT
+   native Image selection and wait for the answer.
+2. Resolve an existing task folder when resuming, or create the dated total
    task folder described above for a new master-led workflow.
-2. Inventory the supplied assets. When discovery is requested, search and
+3. Inventory the supplied assets. When discovery is requested, search and
    qualify candidates using [sourcing.md](references/sourcing.md).
-3. Group all views of each model identity and product. Remove duplicates and
+4. Group all views of each model identity and product. Remove duplicates and
    reject mixed identities or conflicting product variants.
-4. Describe every model using only generation-relevant traits: face, hair,
+5. Describe every model using only generation-relevant traits: face, hair,
    grooming, skin tone, body proportions, presentation, and styling vocabulary.
-5. Describe each scene's replaceability, pose, crop, camera, subject scale,
+6. Describe each scene's replaceability, pose, crop, camera, subject scale,
    occlusions, background, light, grain, and styling context.
-6. Record each product's official name, slot, reference views, source URL,
+7. Record each product's official name, slot, reference views, source URL,
    fidelity notes, tags, and key construction details.
-7. Curate looks. Choose a hero product, balance silhouette, proportion, color,
+8. Curate looks. Choose a hero product, balance silhouette, proportion, color,
    graphics, material, formality, and layering, then test model and scene fit.
    Never treat every mathematical combination as an acceptable outfit.
-8. Add `compatible_model_ids` and `compatible_scene_ids` for hard constraints;
+9. Add `compatible_model_ids` and `compatible_scene_ids` for hard constraints;
    use tags only as soft evidence.
-9. Select `locked-composition` by default. Use `vibe-reference` only when the
+10. Select `locked-composition` by default. Use `vibe-reference` only when the
    user explicitly asks for a visibly different scene with the same atmosphere.
-10. Build unique scene/model/look pairings. Balance reuse across scenes, models,
+11. Build unique scene/model/look pairings. Balance reuse across scenes, models,
    looks, and products. Do not reach a target count by inventing pose, camera,
    crop, scene, or format variants.
-11. Produce deterministic attachments and one concise task-specific replacement
+12. Produce deterministic attachments and one concise task-specific replacement
     prompt per pairing. Keep the order: scene, all model views, then product
     views grouped by clothing slot.
-12. Inspect the plan for attachment accuracy, styling credibility, identity
+13. Inspect the plan for attachment accuracy, styling credibility, identity
     suitability, scene compatibility, and official product metadata.
-13. Hand `plan.json`, `current-assets.json`, and `prompts.jsonl` to
-    `pisr-aigc-lovart`. Its quality block must be appended without changing this
-    skill's attachment numbering or transformation rules.
+14. Execute through the selected backend:
+    - Lovart: hand `plan.json`, `current-assets.json`, and `prompts.jsonl` to
+      `pisr-aigc-lovart`. Append its quality block without changing attachment
+      numbering or transformation rules.
+    - ChatGPT native Image: read and follow `imagegen`, pass the applicable
+      local reference images and task-specific replacement prompt, and save
+      final assets in the same task folder's `results/` directory.
 
 ## Planning commands
 
@@ -130,5 +158,7 @@ curated decision; it must not silently fall back to a Cartesian product.
 - Every replacement slot maps one-to-one to an authoritative product ID.
 - `plan.json` preserves complete `look.items` metadata for downstream naming.
 - `current-assets.json` preserves exact official product names.
+- The generation backend is explicitly confirmed before execution.
 - Prompts specify what to replace and what to preserve, but do not duplicate
-  Lovart credentials, concurrency, native-2K, upscaling, ratio, or naming rules.
+  executor-specific credentials, concurrency, quality, upscaling, ratio, or
+  naming rules.
