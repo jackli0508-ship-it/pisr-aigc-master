@@ -24,6 +24,23 @@ quality block.
   source-led master is generated.
 - `pisr-aigc-naming` owns final filenames from authoritative product metadata.
 
+## Task-folder ownership
+
+When this skill starts a master-led workflow, it owns creation and naming of
+the total task folder. Create it once at:
+
+`/Users/tianyuli/Codex Projects/AIGC/YYYY-MM-DD-<Title-Kebab-Case>/`
+
+Use the task's creation date in the user's local timezone as a fixed-width ISO
+prefix. Keep the existing concise batch, model, and test-purpose name after the
+date, for example `2026-08-06-Batch-03-GPT-Image-2-High-Test`. Put resumable
+state in `run/` and final user-facing assets in `results/`.
+
+When resuming the same task, reuse its original folder and original date; do
+not rename it to the current date. Pass the exact task folder to downstream
+skills. `pisr-aigc-lovart` and `pisr-aigc-naming` must not create or rename a
+second total task folder for that workflow.
+
 Read [sourcing.md](references/sourcing.md) whenever references must be found,
 downloaded, or qualified. Read [styling-and-matching.md](references/styling-and-matching.md)
 before creating looks or pairings. Read [source-replacement.md](references/source-replacement.md)
@@ -46,32 +63,34 @@ retain the source URL and official product name as lineage.
 
 ## Workflow
 
-1. Inventory the supplied assets. When discovery is requested, search and
+1. Resolve an existing task folder when resuming, or create the dated total
+   task folder described above for a new master-led workflow.
+2. Inventory the supplied assets. When discovery is requested, search and
    qualify candidates using [sourcing.md](references/sourcing.md).
-2. Group all views of each model identity and product. Remove duplicates and
+3. Group all views of each model identity and product. Remove duplicates and
    reject mixed identities or conflicting product variants.
-3. Describe every model using only generation-relevant traits: face, hair,
+4. Describe every model using only generation-relevant traits: face, hair,
    grooming, skin tone, body proportions, presentation, and styling vocabulary.
-4. Describe each scene's replaceability, pose, crop, camera, subject scale,
+5. Describe each scene's replaceability, pose, crop, camera, subject scale,
    occlusions, background, light, grain, and styling context.
-5. Record each product's official name, slot, reference views, source URL,
+6. Record each product's official name, slot, reference views, source URL,
    fidelity notes, tags, and key construction details.
-6. Curate looks. Choose a hero product, balance silhouette, proportion, color,
+7. Curate looks. Choose a hero product, balance silhouette, proportion, color,
    graphics, material, formality, and layering, then test model and scene fit.
    Never treat every mathematical combination as an acceptable outfit.
-7. Add `compatible_model_ids` and `compatible_scene_ids` for hard constraints;
+8. Add `compatible_model_ids` and `compatible_scene_ids` for hard constraints;
    use tags only as soft evidence.
-8. Select `locked-composition` by default. Use `vibe-reference` only when the
+9. Select `locked-composition` by default. Use `vibe-reference` only when the
    user explicitly asks for a visibly different scene with the same atmosphere.
-9. Build unique scene/model/look pairings. Balance reuse across scenes, models,
+10. Build unique scene/model/look pairings. Balance reuse across scenes, models,
    looks, and products. Do not reach a target count by inventing pose, camera,
    crop, scene, or format variants.
-10. Produce deterministic attachments and one concise task-specific replacement
+11. Produce deterministic attachments and one concise task-specific replacement
     prompt per pairing. Keep the order: scene, all model views, then product
     views grouped by clothing slot.
-11. Inspect the plan for attachment accuracy, styling credibility, identity
+12. Inspect the plan for attachment accuracy, styling credibility, identity
     suitability, scene compatibility, and official product metadata.
-12. Hand `plan.json`, `current-assets.json`, and `prompts.jsonl` to
+13. Hand `plan.json`, `current-assets.json`, and `prompts.jsonl` to
     `pisr-aigc-lovart`. Its quality block must be appended without changing this
     skill's attachment numbering or transformation rules.
 
@@ -91,7 +110,7 @@ python3 "$MASTER" init \
 
 python3 "$MASTER" plan \
   --manifest /absolute/master-manifest.json \
-  --output-dir /absolute/task/run
+  --output-dir "/Users/tianyuli/Codex Projects/AIGC/YYYY-MM-DD-<Task-Name>/run"
 ```
 
 The planner deliberately refuses an empty `looks` array. Styling requires a
