@@ -1,135 +1,122 @@
 ---
 name: pisr-aigc-master
-description: "Source, normalize, style, and plan PISR fashion-image transformations from model cards, person-containing scene references, and product URLs or local product assets, then route execution to either pisr-aigc-lovart or pisr-aigc-imagen after an explicit user choice. Use when Codex must find and qualify source scenes or reference views, describe model identities, curate coherent outfits, choose hero products, match models and looks to scenes, define locked-composition or vibe-reference behavior, map exact person-and-garment replacements, or produce plan.json/current-assets.json/prompts.jsonl for downstream generation, ratio, naming, and grain workflows."
+description: "PISR AIGC Master V2: ingest unified Source References, visually classify each reference as on-model, product-only flat lay, tabletop, packshot, collage, or unresolved hybrid, then normalize assets, curate products and looks, build type-specific replacement plans, and route execution to pisr-aigc-lovart or pisr-aigc-imagen after an explicit backend choice. Use when Codex must plan PISR fashion transformations from mixed person-containing and product-only references without requiring users to separate Source Scenes from Source Formats."
 ---
 
-# PISR AIGC Master
+# PISR AIGC Master V2
 
-Own the creative planning layer for source-driven PISR fashion images:
+Own the creative-planning and routing layer for PISR source-led fashion images:
 
-`qualified scene + selected model identity + curated look -> one replacement plan`
+`unified Source References -> per-reference classification -> curated plan -> selected executor`
 
-Keep planning backend-neutral. Before generation, route the completed plan and
-task-specific prompt block to the user-selected PISR executor:
-`pisr-aigc-lovart` for Lovart or `pisr-aigc-imagen` for ChatGPT native Image.
+Users may mix on-model scenes, flat lays, tabletop images, packshots, and other
+format references in one `Source References` folder. Keep that input experience
+simple, but store an explicit internal classification for every reference.
 
 ## Generation-backend choice
 
-For every new invocation that includes image generation, determine whether the
-user already selected a backend. If not, pause before task-specific work and
-ask the user to make this explicit choice:
+For every invocation that includes generation, determine whether the user
+already selected a backend. If not, ask before execution:
 
-1. **Lovart** — use the existing Lovart API workflow, GPT Image 2 High,
-   reference uploads, batch concurrency, resumable threads, and Lovart QA.
-2. **ChatGPT native Image** — hand off to `pisr-aigc-imagen`, which owns native
-   Image reference packaging, generation, editing, and paired ratios; do not
-   use Lovart credentials, projects, threads, or API calls.
+1. **Lovart** — hand off to `pisr-aigc-lovart`.
+2. **ChatGPT native Image** — hand off to `pisr-aigc-imagen`.
 
-Do not silently default to Lovart based on prior tasks. Do not ask again when
-the current request already names a backend. Planning-only requests do not
-require a backend choice. When resuming an existing generation, retain its
-original backend unless the user explicitly requests a switch.
+Do not silently default from prior tasks. Planning-only requests do not require
+a backend choice. When resuming, retain the task's backend unless the user asks
+to switch.
 
 ## Responsibility boundary
 
-- This skill owns sourcing, asset roles, model description, product analysis,
-  outfit curation, hero-product choice, model/look/scene matching, attachment
-  order, replacement semantics, planning metadata, and the backend-selection
-  checkpoint.
-- `pisr-aigc-lovart` owns credentials, uploads, model selection, native 2K,
-  threads, concurrency, retries, downloads, technical QA, and delivery only
-  when the user selects Lovart.
+- This skill owns reference classification, source lineage, model/product
+  metadata, product-set and outfit curation, hero selection, compatibility,
+  placement mapping, replacement semantics, task-folder creation, planning
+  metadata, and backend routing.
+- `pisr-aigc-lovart` owns Lovart execution, uploads, threads, concurrency,
+  retries, downloads, and Lovart quality controls.
 - `pisr-aigc-imagen` owns native Image reference boards, the five-reference
-  limit, generation and editing, paired 9:16/1:1 consistency, native output QA,
-  resumable execution state, and delivery when the user selects ChatGPT native
-  Image.
-- `pisr-aigc-ratio-adjustment` owns crops and Lovart Canvas Expand after the
-  Lovart source-led master is generated, plus separately requested local ratio
-  conversions. It does not own native Image paired-ratio generation.
-- `pisr-aigc-naming` owns final filenames from authoritative product metadata.
+  limit, generation/editing, paired ratios, fallback, and native delivery.
+- `pisr-aigc-ratio-adjustment` owns Lovart Canvas Expand and separately
+  requested local ratio conversions.
+- `pisr-aigc-naming` owns product-derived final filenames.
+- `pisr-aigc-grain` owns the terminal grain pass.
 
 ## Task-folder ownership
 
-When this skill starts a master-led workflow, it owns creation and naming of
-the total task folder. Create it once at:
+For a new run, create exactly one task folder:
 
 `/Users/tianyuli/Codex Projects/AIGC/YYYY-MM-DD-<Title-Kebab-Case>/`
 
-Use the task's creation date in the user's local timezone as a fixed-width ISO
-prefix. Keep the existing concise batch, model, and test-purpose name after the
-date, for example `2026-08-06-Batch-03-GPT-Image-2-High-Test`. Put resumable
-state in `run/` and final user-facing assets in `results/`.
+Keep resumable state in `run/` and all user-facing image deliverables flat in
+`results/`. Never create ratio subfolders. Reuse the original task folder and
+date when resuming; downstream skills must not create another total folder.
 
-Keep all generated and transformed image deliverables flat directly inside
-`results/` across every downstream stage. Do not create `1x1/`, `9x16/`, or
-other ratio subfolders; record ratio identity in execution metadata and use
-collision-safe temporary filenames before Naming.
+Read [sourcing.md](references/sourcing.md) whenever references must be found or
+qualified. Read [styling-and-matching.md](references/styling-and-matching.md)
+before curating looks/product sets or pairings. Read
+[source-replacement.md](references/source-replacement.md) before writing
+prompts. Read [plan-schema.md](references/plan-schema.md) when creating or
+validating V2 manifests and handoffs.
 
-When resuming the same task, reuse its original folder and original date; do
-not rename it to the current date. Pass the exact task folder to downstream
-skills. `pisr-aigc-lovart` and `pisr-aigc-naming` must not create or rename a
-second total task folder for that workflow, and `pisr-aigc-imagen` must write
-into the folder already established by this skill.
+## Conditional inputs
 
-Read [sourcing.md](references/sourcing.md) whenever references must be found,
-downloaded, or qualified. Read [styling-and-matching.md](references/styling-and-matching.md)
-before creating looks or pairings. Read [source-replacement.md](references/source-replacement.md)
-before writing prompts. Read [plan-schema.md](references/plan-schema.md) when
-creating or validating a manifest or downstream handoff.
+Require `products` and one or more unified `source_references`. Require `models`
+only for references classified as `on-model`.
 
-## Inputs
+```text
+on-model     = Source Reference + Model Card + Products
+product-only = Source Reference + Products
+```
 
-Require three asset groups:
+Do not ask users to split Source Scenes and Source Formats. A batch may contain
+both modes. The mode belongs to each reference and each job, not the campaign.
 
-1. `models`: one or more identity cards; keep every view of one person under a
-   single model ID.
-2. `scenes`: images containing the source person, pose, crop, camera,
-   composition, background, and light.
-3. `products`: local reference views or product pages, categorized as `top`,
-   `bottom`, `shoes`, `outerwear`, `accessory`, or `other`.
+## Reference classification
 
-Never generate from a product URL alone. Capture clean local product media and
-retain the source URL and official product name as lineage.
+Classify every source reference on three independent axes:
+
+1. `subject_mode`: `on-model`, `product-only`, or unresolved `hybrid`.
+2. `format_type`: `worn-editorial`, `flat-lay`, `tabletop`, `packshot`,
+   `product-collage`, `ghost-mannequin`, or a concise explicit custom value.
+3. `reference_mode`: `locked-composition` or `vibe-reference`.
+
+Record `classification_confidence`, evidence, and `requires_review`. User
+overrides are authoritative. Automatically route a high-confidence
+`on-model` or `product-only` reference. Do not execute `hybrid`,
+`unclassified`, or low-confidence references until resolved; skip and report
+them rather than blocking unrelated ready references when batch semantics allow.
 
 ## Workflow
 
-1. Resolve the generation-backend choice. If generation is requested and the
-   user has not already chosen, ask for the explicit Lovart versus ChatGPT
-   native Image selection and wait for the answer.
-2. Resolve an existing task folder when resuming, or create the dated total
-   task folder described above for a new master-led workflow.
-3. Inventory the supplied assets. When discovery is requested, search and
-   qualify candidates using [sourcing.md](references/sourcing.md).
-4. Group all views of each model identity and product. Remove duplicates and
-   reject mixed identities or conflicting product variants.
-5. Describe every model using only generation-relevant traits: face, hair,
-   grooming, skin tone, body proportions, presentation, and styling vocabulary.
-6. Describe each scene's replaceability, pose, crop, camera, subject scale,
-   occlusions, background, light, grain, and styling context.
-7. Record each product's official name, slot, reference views, source URL,
-   fidelity notes, tags, and key construction details.
-8. Curate looks. Choose a hero product, balance silhouette, proportion, color,
-   graphics, material, formality, and layering, then test model and scene fit.
-   Never treat every mathematical combination as an acceptable outfit.
-9. Add `compatible_model_ids` and `compatible_scene_ids` for hard constraints;
-   use tags only as soft evidence.
-10. Select `locked-composition` by default. Use `vibe-reference` only when the
-   user explicitly asks for a visibly different scene with the same atmosphere.
-11. Build unique scene/model/look pairings. Balance reuse across scenes, models,
-   looks, and products. Do not reach a target count by inventing pose, camera,
-   crop, scene, or format variants.
-12. Produce deterministic attachments and one concise task-specific replacement
-    prompt per pairing. Keep the order: scene, all model views, then product
-    views grouped by clothing slot.
-13. Inspect the plan for attachment accuracy, styling credibility, identity
-    suitability, scene compatibility, and official product metadata.
-14. Execute through the selected backend:
-    - Lovart: hand `plan.json`, `current-assets.json`, and `prompts.jsonl` to
-      `pisr-aigc-lovart`. Append its quality block without changing attachment
-      numbering or transformation rules.
-    - ChatGPT native Image: hand `plan.json`, `current-assets.json`, and
-      `prompts.jsonl` to `pisr-aigc-imagen`. Do not package native references,
-      generate ratios, or call the generic `imagegen` tool from Master.
+1. Resolve planning-only versus generation and the backend checkpoint.
+2. Reuse or create the dated task folder.
+3. Inventory models, products, and the single Source References folder.
+4. Deduplicate and group model/product views without mixing identities,
+   revisions, or colorways.
+5. Visually classify every source reference and store the three classification
+   axes, confidence, evidence, and review status.
+6. Describe models only when on-model references require identity transfer.
+7. Describe each reference's replaceable subjects, count, crop, camera,
+   perspective, occlusions, background, light, shadow, texture, and layout.
+8. Record every product's official name, category, views, URL, fidelity notes,
+   colorway, and construction details.
+9. Curate an on-model outfit or product-only product set. Choose a hero, test
+   silhouette/material/color hierarchy, and reject combinations that require
+   redesigning supplied products.
+10. For on-model jobs, map one product per wearable slot and match a model.
+    For product-only jobs, create explicit `placements` mapping every visible
+    source instance to one product and layer position; the same category may
+    appear more than once.
+11. Apply hard compatibility IDs and soft tags, then build balanced unique
+    reference/model/look pairings. Product-only pairings have no model.
+12. Compile deterministic attachments: source reference, optional model views,
+    then product views grouped by slot and product ID.
+13. Write the type-specific replacement prompt. Never use the on-model contract
+    for a product-only reference or vice versa.
+14. Validate attachment accuracy, replacement-target count, placement coverage,
+    official metadata, creative fit, and unresolved classifications.
+15. Write `run/plan.json`, `run/current-assets.json`, and `run/prompts.jsonl`.
+16. Hand the unchanged creative plan to `pisr-aigc-lovart` or
+    `pisr-aigc-imagen`. Master must not call a generic generation tool directly.
 
 ## Planning commands
 
@@ -137,37 +124,38 @@ retain the source URL and official product name as lineage.
 MASTER="$HOME/.codex/skills/pisr-aigc-master/scripts/master_plan.py"
 
 python3 "$MASTER" init \
-  --models-dir /absolute/input/models \
-  --scenes-dir /absolute/input/scenes \
-  --products-dir /absolute/input/products \
-  --output /absolute/master-manifest.json \
-  --target-count 48
+  --references-dir "/absolute/input/Source References" \
+  --products-dir "/absolute/input/Source Products" \
+  --models-dir "/absolute/input/Source Models" \
+  --output /absolute/master-v2-manifest.json \
+  --target-count 12
 
-# Enrich model/scene/product metadata and curate looks in the manifest first.
+# Models are optional when every resolved reference is product-only.
+# Visually enrich classifications, metadata, looks, and placements first.
 
 python3 "$MASTER" plan \
-  --manifest /absolute/master-manifest.json \
-  --output-dir "/Users/tianyuli/Codex Projects/AIGC/YYYY-MM-DD-<Task-Name>/run"
+  --manifest /absolute/master-v2-manifest.json \
+  --output-dir "/Users/tianyuli/Codex Projects/AIGC/YYYY-MM-DD-<Task>/run"
 ```
 
-The planner deliberately refuses an empty `looks` array. Styling requires a
-curated decision; it must not silently fall back to a Cartesian product.
+`--scenes-dir` remains a deprecated alias for `--references-dir` to ease local
+transition, but all new manifests use `source_references`.
 
 ## Acceptance
 
-- Every model ID contains views of one identity only.
-- Every product ID contains one exact product variant and at least one local
-  reference image; use front/full plus side/back/detail views when available.
-- Every look names a hero product and has a credible silhouette, visual
-  hierarchy, model fit, and scene fit.
-- Every assigned product has a visible, replaceable target region inside the
-  selected source crop; omit products that are entirely outside the frame.
-- Every pairing is unique and passes all hard compatibility constraints.
-- Attachment 1 has exactly one role: scene or atmosphere master.
-- Every replacement slot maps one-to-one to an authoritative product ID.
-- `plan.json` preserves complete `look.items` metadata for downstream naming.
-- `current-assets.json` preserves exact official product names.
-- The generation backend is explicitly confirmed before execution.
-- Prompts specify what to replace and what to preserve, but do not duplicate
-  executor-specific credentials, concurrency, quality, upscaling, ratio, or
-  naming rules.
+- Every reference has a resolved, evidence-backed classification before its job
+  executes.
+- On-model jobs contain one identity and model attachments; product-only jobs
+  contain no model attachment.
+- Flat-lay/product-only jobs map every visible replaceable product instance to
+  exactly one authoritative product through `placements`.
+- No product-only prompt invents a person, body, hand, hanger, or mannequin
+  unless explicitly preserved by the approved reference contract.
+- Every on-model wearable slot maps one-to-one to an authoritative product.
+- Every pairing passes hard constraints and retains complete `look.items` for
+  Naming.
+- `current-assets.json` preserves official product names and reference
+  classifications.
+- The generation backend is explicit before execution.
+- Prompts contain creative replacement semantics but not executor-specific
+  credentials, concurrency, retries, output resolution, ratio, or naming rules.

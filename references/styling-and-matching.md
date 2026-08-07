@@ -5,7 +5,7 @@
 1. Look hierarchy
 2. Outfit construction
 3. Model fit
-4. Scene fit
+4. Source Reference fit
 5. Matching constraints
 6. Failure conditions
 
@@ -42,26 +42,32 @@ fitted naturally while remaining recognizable.
 
 Avoid a model/look match when the hero product becomes illegible, the required
 layering conflicts with body placement, or the model reference is insufficient
-for the scene's crop and face angle.
+for the Source Reference's crop and face angle.
 
-## 4. Scene fit
+## 4. Source Reference fit
 
-Check whether the look is credible under the scene's action, weather, location,
-lighting, crop, and social context. Every assigned product must have a visible,
-replaceable target region inside the source crop. Omit shoes when both feet are
-outside the frame, even when the shoes would only be supporting pieces. Do not
-assign a back-graphic hero to a front-only pose.
+For on-model references, check action, weather, location, lighting, crop, and
+social context. Every assigned product needs a visible, replaceable target
+region. Omit shoes when both feet are outside the frame and do not assign a
+back-graphic hero to a front-only pose.
+
+For product-only references, check visible product-instance count, silhouette
+footprint, category, orientation, overlap, surface, camera, light, and shadow.
+Every selected product occurrence needs one explicit placement. Reject a set
+whose product construction cannot remain legible in the available footprint or
+whose required layer order hides the hero.
 
 ## 5. Matching constraints
 
-Use `compatible_model_ids` and `compatible_scene_ids` as hard constraints. An
-empty list means unrestricted. Use tags as soft hints only; examples include
+Use `compatible_model_ids` and `compatible_reference_ids` as hard constraints.
+An empty list means unrestricted. Use tags as soft hints only; examples include
 `lean`, `oversized`, `graphic`, `refined`, `sport`, `interior`, `night-flash`,
 or `full-body`.
 
 Prefer explicit pairings when the creative choice is deliberate. Otherwise
-balance reuse of scenes, models, looks, and products while rewarding tag
-agreement. Never invent new looks or scene variants merely to satisfy a count.
+balance reuse of Source References, models, looks, and products while rewarding
+tag agreement. Never invent new looks or reference variants merely to satisfy a
+count.
 
 ## 6. Failure conditions
 
@@ -72,5 +78,5 @@ Reject or revise a look when:
 - product color or material conflicts with the intended visual hierarchy;
 - the source pose hides the hero product or makes the replacement implausible;
 - an assigned product is completely outside the source crop;
-- the look does not fit the scene's physical or social context;
+- the look does not fit the Source Reference's physical or social context;
 - success would require redesigning a supplied product.

@@ -1,79 +1,80 @@
-# PISR source-led replacement
+# PISR Master V2 source-reference replacement
 
-## Contents
+## Shared transformation model
 
-1. Transformation model
-2. Scene modes
-3. Attachment contract
-4. Replacement contract
-5. Prompt structure
-6. Creative review
+Treat the source reference as structured evidence:
 
-## 1. Transformation model
-
-Treat the source scene as structured evidence, not a generic moodboard:
-
-- source person: pose, gesture, expression, gaze, body placement, and contact;
-- frame: crop, camera, lens impression, perspective, subject scale, and layout;
-- environment: background objects, spatial relationships, shadows, and props;
+- subjects: people, products, props, count, placement, contact, and occlusion;
+- frame: crop, camera, perspective, scale, orientation, and layout;
+- environment: background, surface, spatial relationships, and shadows;
 - rendering: light direction, contrast, color response, grain, and texture.
 
-The target model supplies identity. Product references supply garments and
-accessories. Never let the source person's identity or assigned old garments
-survive merely because they fit the original pixels more easily.
+Product references are authoritative for product identity. Model cards are
+authoritative only for on-model identity transfer.
 
-## 2. Scene modes
+## Reference modes
 
-Use `locked-composition` by default. Preserve the source pose, action, hand and
-foot placement, expression, subject size, crop, camera, perspective, background,
-composition, light, grain, and overall texture.
+Use `locked-composition` by default. Preserve the reference's subject count,
+placement, scale, crop, camera, perspective, background, light, shadows, grain,
+and texture.
 
 Use `vibe-reference` only after an explicit user request. Preserve atmosphere,
-materiality, lighting language, color, grain, and broad concept, but create a
-visibly different location, background structure, composition, camera, and
-pose. Do not accidentally produce a near-copy while calling it a new scene.
+materiality, lighting language, color, and broad concept while creating a
+visibly different composition.
 
-## 3. Attachment contract
+## On-model contract
 
-Order attachments deterministically:
+Attachment order begins with one Source Reference, then all views of one model,
+then products grouped by slot and product ID.
 
-1. exactly one scene reference;
-2. every view of the selected model, kept contiguous;
-3. every view of each product, grouped contiguously and ordered by `top`,
-   `bottom`, `shoes`, `outerwear`, `accessory`, then `other`.
+- Replace the source person with the selected model identity.
+- Preserve source pose, gesture, gaze, expression, body placement, crop,
+  camera, perspective, background, light, and contact points when locked.
+- Map one product to each visible wearable slot.
+- Preserve product colorway, silhouette, construction, graphics, material,
+  wash, seams, pockets, hardware, and front/back logic.
+- Adapt only drape, folds, tension, occlusion, and perspective required by the
+  locked body and pose.
 
-Name exact attachment ranges in the prompt. Never rely on visual guessing when
-metadata can identify the role.
+## Product-only contract
 
-## 4. Replacement contract
+Attachment order begins with one Source Reference and contains no model card.
+Products follow, grouped by category and product ID.
 
-- Replace the original person with the selected model identity.
-- Replace each assigned garment slot one-to-one with its product ID.
-- Preserve product category, silhouette, proportion, length, volume, color,
-  graphics, typography, fabric, wash, seams, pockets, hardware, and front/back
-  construction.
-- Adapt only drape, fold, tension, occlusion, and perspective needed for the
-  source body and pose.
-- Do not blend details across products, retain an assigned source garment,
-  invent a new product, or add unrequested clothing and accessories.
+- Treat each visible replaceable source product as a placement instance.
+- Replace every placement one-to-one with its assigned product.
+- Preserve product count, spatial position, orientation, relative scale,
+  overlap, layer order, crop, surface, background, camera, light, shadows,
+  folds, and photographic texture when locked.
+- Adapt only the folds, flattening, gravity, contact shadow, occlusion, and
+  perspective needed for the reference surface and arrangement.
+- Never merge details between products or retain an old source product in an
+  assigned placement.
+- Do not invent a person, body, hand, hanger, mannequin, or worn presentation
+  unless the resolved contract explicitly preserves one.
 
-## 5. Prompt structure
+For a flat lay, name each placement by stable visual location such as
+`foreground`, `upper-left`, or `upper-right`. Do not identify placements by the
+source garment's brand or color when location is sufficient.
+
+## Prompt structure
 
 Write one concise task-specific block:
 
-1. identify the scene and its mode;
-2. identify the model attachment range and request identity replacement;
-3. map every product slot to its attachment range and official name;
-4. state what scene properties to preserve or deliberately change;
+1. identify Attachment 1, subject mode, format type, and reference mode;
+2. for on-model, identify the model attachment range;
+3. map every wearable slot or product placement to exact product attachments;
+4. state what composition evidence to preserve or change;
 5. state product-specific fidelity notes;
-6. request exactly one source-led result.
+6. prohibit cross-product blending and unrequested subjects;
+7. request exactly one result.
 
-Do not add backend-specific technical quality or ratio blocks here. The
-selected executor appends them: `pisr-aigc-lovart` for Lovart or
-`pisr-aigc-imagen` for ChatGPT native Image.
+Do not add backend-specific resolution, reference-limit, concurrency, retry,
+ratio, naming, or grain rules. The selected executor owns those.
 
-## 6. Creative review
+## Review
 
-Warn when model identity, source composition, pose, scene, product construction,
-garment placement, hero-product legibility, outfit coherence, or scene fit
-drifts. Separate creative-plan problems from backend execution failures.
+For on-model jobs, review identity, anatomy, pose, garment placement, and scene
+drift. For product-only jobs, review product count, placement coverage,
+orientation, overlap order, product fusion, construction, label/graphic
+fidelity, surface contact, shadows, and invented human elements.

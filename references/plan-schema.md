@@ -1,73 +1,102 @@
-# PISR Master plan schema
+# PISR Master V2 plan schema
 
-## Contents
-
-1. Manifest
-2. Looks and pairings
-3. Planner outputs
-4. Downstream contract
-
-## 1. Manifest
+## Manifest
 
 Use UTF-8 JSON and absolute local image paths.
 
 ```json
 {
-  "campaign_id": "pisr-master-test",
-  "target_count": 12,
-  "scene_reference_mode": "locked-composition",
+  "manifest_version": 2,
+  "campaign_id": "pisr-master-v2-test",
+  "target_count": 2,
   "models": [{
     "id": "model-a",
     "name": "Model A",
     "images": ["/absolute/models/model-a/front.jpg"],
-    "description": "Same face, short textured hair, lean proportions.",
-    "tags": ["lean", "refined"]
+    "description": "Same adult identity, face, hair, and proportions.",
+    "tags": ["refined"]
   }],
-  "scenes": [{
-    "id": "scene-chair",
-    "name": "Chair portrait",
-    "image": "/absolute/scenes/chair.jpg",
-    "source_url": "https://example.com/scene",
-    "description": "Seated three-quarter interior portrait.",
-    "tags": ["interior", "seated", "refined"],
+  "source_references": [{
+    "id": "reference-flat-lay",
+    "name": "Three-sweatshirt flat lay",
+    "image": "/absolute/references/flat-lay.jpg",
+    "source_url": "",
+    "subject_mode": "product-only",
+    "format_type": "flat-lay",
+    "reference_mode": "locked-composition",
+    "classification_confidence": 0.98,
+    "classification_evidence": "Three garments on a floor; no person or mannequin.",
+    "requires_review": false,
+    "description": "Three overlapping sweatshirts in a triangular arrangement.",
+    "tags": ["product-only", "flat-lay", "soft-light"],
     "compatible_model_ids": []
   }],
   "products": [{
-    "id": "red-knit",
-    "name": "Official Red Knit Product Name",
+    "id": "sweatshirt-a",
+    "name": "Official Sweatshirt A",
     "category": "top",
-    "images": ["/absolute/products/red-knit/front.jpg"],
-    "source_url": "https://example.com/red-knit",
-    "notes": "Preserve neckline, knit texture, and ribbed hem.",
-    "tags": ["red", "knit", "refined"]
+    "images": ["/absolute/products/a/front.jpg"],
+    "source_url": "",
+    "notes": "Preserve neckline, wash, cuffs, and hem.",
+    "tags": ["sweatshirt"]
   }],
   "looks": [{
-    "id": "look-red-knit",
-    "name": "Red knit look",
-    "hero_product_id": "red-knit",
-    "items": {"top": "red-knit"},
-    "description": "Hero knit with restrained supporting pieces.",
-    "tags": ["refined"],
-    "compatible_model_ids": ["model-a"],
-    "compatible_scene_ids": ["scene-chair"]
+    "id": "look-flat-lay",
+    "name": "Three-product flat lay",
+    "hero_product_id": "sweatshirt-a",
+    "items": {"top": ["sweatshirt-a", "sweatshirt-b", "sweatshirt-c"]},
+    "placements": [
+      {"placement_id": "foreground", "product_id": "sweatshirt-a", "source_region": "front center", "layer_order": 3},
+      {"placement_id": "upper-left", "product_id": "sweatshirt-b", "source_region": "upper left", "layer_order": 1},
+      {"placement_id": "upper-right", "product_id": "sweatshirt-c", "source_region": "upper right", "layer_order": 2}
+    ],
+    "description": "One hero in front with two supporting products behind.",
+    "tags": ["flat-lay"],
+    "compatible_model_ids": [],
+    "compatible_reference_ids": ["reference-flat-lay"]
   }],
   "pairings": [],
   "negative_requirements": []
 }
 ```
 
-## 2. Looks and pairings
+`models` may be empty only when no planned job is `on-model`.
 
-Every look requires `id`, `name`, `hero_product_id`, and a non-empty `items`
-mapping. The hero must appear in `items`. Product category must match its slot.
+## Classification contract
 
-An explicit pairing contains `scene_id`, `model_id`, and `look_id`. When no
-pairings are supplied, the planner selects balanced unique candidates that pass
-hard compatibility constraints and rewards shared tags.
+Each `source_references` record owns its classification. Use `hybrid` or
+`unclassified` only during inventory; planning rejects unresolved references.
+`classification_confidence` is a number from 0 to 1. Set `requires_review` when
+confidence is below the working threshold or the visual contract is ambiguous.
 
-## 3. Planner outputs
+Keep `subject_mode` separate from `format_type`: `product-only + flat-lay` and
+`product-only + packshot` share an input mode but need different composition
+descriptions. Keep `reference_mode` separate so either format may be locked or
+vibe-led.
 
-Write all files into the generation task's `run/` directory:
+## Looks and placements
+
+`look.items` accepts one product ID or a list of product IDs per category. The
+hero must appear in the flattened items list. On-model jobs require one product
+per wearable slot. Product-only jobs require a non-empty `placements` array.
+
+Every placement requires a unique `placement_id` and one `product_id` from
+`look.items`. The placement set must cover every flattened product occurrence;
+use separate placement IDs when the same product appears more than once.
+
+## Pairings
+
+An explicit on-model pairing contains `reference_id`, `model_id`, and
+`look_id`. A product-only pairing contains `reference_id` and `look_id`, with
+`model_id` omitted or null.
+
+When pairings are absent, the planner ranks compatible candidates while
+balancing reference, model, look, and product reuse. It never auto-plans
+unresolved references.
+
+## Planner outputs
+
+Write into the shared task's `run/` directory:
 
 ```text
 run/
@@ -76,21 +105,16 @@ run/
   prompts.jsonl
 ```
 
-`current-assets.json` is the authoritative snapshot of model, scene, and product
-metadata used to plan the run. `plan.json` contains selected jobs, complete
-model/scene/look objects, attachment mappings, and the task-specific prompt.
+Each job records `subject_mode`, `format_type`, `reference_mode`,
+`source_reference`, optional `model`, complete `look`, deterministic
+attachments, and the type-specific prompt. Job IDs remain
+`<campaign>-NNN-source-original` for Naming compatibility.
 
-## 4. Downstream contract
+## Downstream contract
 
-- Use job IDs shaped as `<campaign>-NNN-source-original`; the three-digit image
-  ID remains compatible with PISR naming.
-- Preserve `job.look.items` exactly so naming can resolve product combinations.
-- Preserve exact official product names in `current-assets.json`.
-- Hand the same backend-neutral planning files to `pisr-aigc-lovart` or
-  `pisr-aigc-imagen`; the selected executor appends its own quality, reference,
-  ratio, and execution state without changing creative decisions.
-- Keep every user-facing image flat in the shared `results/` directory across
-  all executors and downstream stages. Never create ratio subfolders; record
-  ratio identity in `ratio-plan.json` and use collision-safe pre-naming
-  filenames. Ratio adjustment and naming operate later without changing Master
-  planning metadata.
+- Preserve `job.look.items` and authoritative product names.
+- Hand the same plan to `pisr-aigc-lovart` or `pisr-aigc-imagen`.
+- Executors must respect the job's type-specific replacement contract and must
+  not add a model to product-only jobs.
+- Keep every user-facing image flat in `results/`; record ratio identity in
+  `ratio-plan.json`, not directory names.

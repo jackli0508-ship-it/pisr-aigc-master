@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Build deterministic PISR creative plans without running image generation."""
+"""Build deterministic PISR Master V2 plans from unified Source References."""
 
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import hashlib
 import itertools
 import json
@@ -23,7 +24,10 @@ SLOT_LABELS = {
     "accessory": "配饰",
     "other": "单品",
 }
-PLANNER_VERSION = 1
+SUBJECT_MODES = {"on-model", "product-only", "hybrid", "unclassified"}
+REFERENCE_MODES = {"locked-composition", "vibe-reference"}
+READY_SUBJECT_MODES = {"on-model", "product-only"}
+PLANNER_VERSION = 2
 
 
 class MasterPlanError(RuntimeError):
@@ -188,42 +192,108 @@ def validate_compatible_ids(
         raise MasterPlanError(f"{label}.{field} contains unknown IDs: {sorted(unknown)}")
 
 
+def flatten_product_ids(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        result: list[str] = []
+        for item in value:
+            result.extend(flatten_product_ids(item))
+        return result
+    if isinstance(value, dict) and isinstance(value.get("id"), str):
+        return [value["id"]]
+    raise MasterPlanError(f"Unsupported product reference in look.items: {value!r}")
+
+
+def ordered_look_products(look: dict[str, Any]) -> list[tuple[str, str]]:
+    items = look.get("items")
+    if not isinstance(items, dict) or not items:
+        raise MasterPlanError(f"Look {look.get('id', 'unknown')} needs a non-empty items object")
+    result: list[tuple[str, str]] = []
+    for slot in PRODUCT_SLOTS:
+        if slot in items:
+            result.extend((slot, product_id) for product_id in flatten_product_ids(items[slot]))
+    for slot in items:
+        if slot not in PRODUCT_SLOTS:
+            raise MasterPlanError(f"Look {look.get('id', 'unknown')} has unsupported slot: {slot}")
+    return result
+
+
+def validate_placements(look: dict[str, Any], product_ids: set[str]) -> None:
+    placements = look.get("placements", [])
+    if not isinstance(placements, list):
+        raise MasterPlanError(f"Look {look['id']}.placements must be a list")
+    seen: set[str] = set()
+    for placement in placements:
+        if not isinstance(placement, dict):
+            raise MasterPlanError(f"Look {look['id']} has a non-object placement")
+        placement_id = required_text(placement, "placement_id", f"Look {look['id']} placement")
+        if placement_id in seen:
+            raise MasterPlanError(f"Look {look['id']} has duplicate placement {placement_id}")
+        seen.add(placement_id)
+        product_id = required_text(placement, "product_id", f"Placement {placement_id}")
+        if product_id not in product_ids:
+            raise MasterPlanError(f"Placement {placement_id} references unknown product {product_id}")
+
+
 def validate_manifest(manifest: dict[str, Any], manifest_path: Path) -> None:
     if manifest_path.suffix.lower() != ".json":
         raise MasterPlanError("Manifest must be a .json file")
+    if manifest.get("manifest_version") != 2:
+        raise MasterPlanError("Master V2 requires manifest_version=2")
     required_text(manifest, "campaign_id", "Manifest")
     target = manifest.get("target_count", 1)
     if not isinstance(target, int) or not 1 <= target <= 100:
         raise MasterPlanError("target_count must be an integer from 1 to 100")
-    mode = manifest.get("scene_reference_mode", "locked-composition")
-    if mode not in {"locked-composition", "vibe-reference"}:
-        raise MasterPlanError("scene_reference_mode must be locked-composition or vibe-reference")
 
-    for key in ("models", "scenes", "products"):
-        values = manifest.get(key)
-        if not isinstance(values, list) or not values or any(not isinstance(value, dict) for value in values):
-            raise MasterPlanError(f"{key} must be a non-empty list of objects")
+    models = manifest.get("models", [])
+    if not isinstance(models, list) or any(not isinstance(value, dict) for value in models):
+        raise MasterPlanError("models must be a list of objects")
+    references = manifest.get("source_references")
+    products = manifest.get("products")
+    if not isinstance(references, list) or not references or any(not isinstance(value, dict) for value in references):
+        raise MasterPlanError("source_references must be a non-empty list of objects")
+    if not isinstance(products, list) or not products or any(not isinstance(value, dict) for value in products):
+        raise MasterPlanError("products must be a non-empty list of objects")
 
-    model_ids = ensure_unique(manifest["models"], "model")
-    for model in manifest["models"]:
+    model_ids = ensure_unique(models, "model")
+    for model in models:
         model_id = required_text(model, "id", "Model")
         required_text(model, "name", f"Model {model_id}")
         required_text(model, "description", f"Model {model_id}")
         validate_image_list(model.get("images"), f"Model {model_id}")
         normalized_tags(model)
 
-    scene_ids = ensure_unique(manifest["scenes"], "scene")
-    for scene in manifest["scenes"]:
-        scene_id = required_text(scene, "id", "Scene")
-        required_text(scene, "name", f"Scene {scene_id}")
-        required_text(scene, "description", f"Scene {scene_id}")
-        validate_image(required_text(scene, "image", f"Scene {scene_id}"), f"Scene {scene_id}")
-        normalized_tags(scene)
-        validate_compatible_ids(scene, "compatible_model_ids", model_ids, f"Scene {scene_id}")
+    reference_ids = ensure_unique(references, "source reference")
+    resolved_on_model = False
+    for reference in references:
+        reference_id = required_text(reference, "id", "Source reference")
+        required_text(reference, "name", f"Source reference {reference_id}")
+        required_text(reference, "description", f"Source reference {reference_id}")
+        validate_image(required_text(reference, "image", f"Source reference {reference_id}"), f"Source reference {reference_id}")
+        subject_mode = required_text(reference, "subject_mode", f"Source reference {reference_id}")
+        if subject_mode not in SUBJECT_MODES:
+            raise MasterPlanError(f"Source reference {reference_id} has unsupported subject_mode {subject_mode}")
+        required_text(reference, "format_type", f"Source reference {reference_id}")
+        reference_mode = required_text(reference, "reference_mode", f"Source reference {reference_id}")
+        if reference_mode not in REFERENCE_MODES:
+            raise MasterPlanError(f"Source reference {reference_id} has unsupported reference_mode {reference_mode}")
+        confidence = reference.get("classification_confidence")
+        if confidence is not None and (not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1):
+            raise MasterPlanError(f"Source reference {reference_id} classification_confidence must be 0..1 or null")
+        if not isinstance(reference.get("requires_review", True), bool):
+            raise MasterPlanError(f"Source reference {reference_id}.requires_review must be boolean")
+        normalized_tags(reference)
+        validate_compatible_ids(reference, "compatible_model_ids", model_ids, f"Source reference {reference_id}")
+        resolved_on_model = resolved_on_model or (
+            subject_mode == "on-model" and not reference.get("requires_review", True)
+        )
+    if resolved_on_model and not models:
+        raise MasterPlanError("At least one model is required for resolved on-model references")
 
-    product_ids = ensure_unique(manifest["products"], "product")
-    products_by_id = {product["id"]: product for product in manifest["products"]}
-    for product in manifest["products"]:
+    product_ids = ensure_unique(products, "product")
+    products_by_id = {product["id"]: product for product in products}
+    for product in products:
         product_id = required_text(product, "id", "Product")
         required_text(product, "name", f"Product {product_id}")
         category = required_text(product, "category", f"Product {product_id}")
@@ -234,18 +304,14 @@ def validate_manifest(manifest: dict[str, Any], manifest_path: Path) -> None:
 
     looks = manifest.get("looks")
     if not isinstance(looks, list) or not looks:
-        raise MasterPlanError("looks must contain curated outfits; automatic Cartesian looks are forbidden")
+        raise MasterPlanError("looks must contain curated outfits or product sets")
     look_ids = ensure_unique(looks, "look")
     for look in looks:
         look_id = required_text(look, "id", "Look")
         required_text(look, "name", f"Look {look_id}")
         required_text(look, "description", f"Look {look_id}")
-        items = look.get("items")
-        if not isinstance(items, dict) or not items:
-            raise MasterPlanError(f"Look {look_id} needs a non-empty items object")
-        for slot, product_id in items.items():
-            if slot not in PRODUCT_SLOTS:
-                raise MasterPlanError(f"Look {look_id} has unsupported slot: {slot}")
+        look_products = ordered_look_products(look)
+        for slot, product_id in look_products:
             if product_id not in product_ids:
                 raise MasterPlanError(f"Look {look_id} references unknown product: {product_id}")
             product = products_by_id[product_id]
@@ -254,93 +320,178 @@ def validate_manifest(manifest: dict[str, Any], manifest_path: Path) -> None:
                     f"Look {look_id} puts {product_id} in {slot}, but its category is {product['category']}"
                 )
         hero = required_text(look, "hero_product_id", f"Look {look_id}")
-        if hero not in items.values():
+        if hero not in [product_id for _, product_id in look_products]:
             raise MasterPlanError(f"Look {look_id} hero_product_id must appear in look.items")
+        validate_placements(look, product_ids)
         normalized_tags(look)
         validate_compatible_ids(look, "compatible_model_ids", model_ids, f"Look {look_id}")
-        validate_compatible_ids(look, "compatible_scene_ids", scene_ids, f"Look {look_id}")
+        validate_compatible_ids(look, "compatible_reference_ids", reference_ids, f"Look {look_id}")
 
     pairings = manifest.get("pairings", [])
     if not isinstance(pairings, list):
         raise MasterPlanError("pairings must be a list")
-    seen_pairings: set[tuple[str, str, str]] = set()
+    references_by_id = {item["id"]: item for item in references}
+    looks_by_id = {item["id"]: item for item in looks}
+    seen_pairings: set[tuple[str, str | None, str]] = set()
     for index, pairing in enumerate(pairings, 1):
         if not isinstance(pairing, dict):
             raise MasterPlanError(f"Pairing {index} must be an object")
-        key = (str(pairing.get("scene_id")), str(pairing.get("model_id")), str(pairing.get("look_id")))
-        if key[0] not in scene_ids or key[1] not in model_ids or key[2] not in look_ids:
-            raise MasterPlanError(f"Pairing {index} references an unknown scene, model, or look")
+        reference_id = str(pairing.get("reference_id", ""))
+        look_id = str(pairing.get("look_id", ""))
+        raw_model_id = pairing.get("model_id")
+        model_id = str(raw_model_id) if raw_model_id not in (None, "") else None
+        if reference_id not in reference_ids or look_id not in look_ids:
+            raise MasterPlanError(f"Pairing {index} references an unknown reference or look")
+        if model_id is not None and model_id not in model_ids:
+            raise MasterPlanError(f"Pairing {index} references unknown model {model_id}")
+        key = (reference_id, model_id, look_id)
         if key in seen_pairings:
             raise MasterPlanError(f"Duplicate pairing: {key}")
         seen_pairings.add(key)
+        reference = references_by_id[reference_id]
+        if reference["subject_mode"] not in READY_SUBJECT_MODES or reference.get("requires_review", True):
+            raise MasterPlanError(f"Pairing {index} uses unresolved reference {reference_id}")
+        if reference["subject_mode"] == "on-model" and model_id is None:
+            raise MasterPlanError(f"Pairing {index} needs model_id for on-model reference")
+        if reference["subject_mode"] == "product-only" and model_id is not None:
+            raise MasterPlanError(f"Pairing {index} must omit model_id for product-only reference")
+        validate_pairing_contract(reference, looks_by_id[look_id])
 
 
-def allowed(scene: dict[str, Any], model: dict[str, Any], look: dict[str, Any]) -> bool:
-    return all(
-        not values or identifier in values
-        for values, identifier in (
-            (scene.get("compatible_model_ids", []), model["id"]),
-            (look.get("compatible_model_ids", []), model["id"]),
-            (look.get("compatible_scene_ids", []), scene["id"]),
+def validate_pairing_contract(reference: dict[str, Any], look: dict[str, Any]) -> None:
+    look_products = ordered_look_products(look)
+    if reference["subject_mode"] == "on-model":
+        counts = Counter(slot for slot, _ in look_products)
+        repeated = sorted(slot for slot, count in counts.items() if count > 1)
+        if repeated:
+            raise MasterPlanError(
+                f"On-model look {look['id']} has multiple products in wearable slot(s): {repeated}"
+            )
+        return
+    placements = look.get("placements", [])
+    if not placements:
+        raise MasterPlanError(f"Product-only look {look['id']} needs placements")
+    planned = Counter(product_id for _, product_id in look_products)
+    placed = Counter(str(item.get("product_id", "")) for item in placements if isinstance(item, dict))
+    if planned != placed:
+        raise MasterPlanError(
+            f"Product-only look {look['id']} placements must cover every look.items occurrence exactly once"
         )
+
+
+def allowed(
+    reference: dict[str, Any], model: dict[str, Any] | None, look: dict[str, Any]
+) -> bool:
+    if reference["subject_mode"] not in READY_SUBJECT_MODES or reference.get("requires_review", True):
+        return False
+    if reference["subject_mode"] == "on-model":
+        if model is None:
+            return False
+        if reference.get("compatible_model_ids", []) and model["id"] not in reference["compatible_model_ids"]:
+            return False
+        if look.get("compatible_model_ids", []) and model["id"] not in look["compatible_model_ids"]:
+            return False
+    elif model is not None:
+        return False
+    if look.get("compatible_reference_ids", []) and reference["id"] not in look["compatible_reference_ids"]:
+        return False
+    try:
+        validate_pairing_contract(reference, look)
+    except MasterPlanError:
+        return False
+    return True
+
+
+def compatibility_score(
+    reference: dict[str, Any], model: dict[str, Any] | None, look: dict[str, Any]
+) -> int:
+    reference_tags = normalized_tags(reference)
+    look_tags = normalized_tags(look)
+    if model is None:
+        return 3 * len(reference_tags & look_tags)
+    model_tags = normalized_tags(model)
+    return (
+        2 * len(reference_tags & model_tags)
+        + 2 * len(model_tags & look_tags)
+        + len(reference_tags & look_tags)
     )
 
 
-def compatibility_score(scene: dict[str, Any], model: dict[str, Any], look: dict[str, Any]) -> int:
-    scene_tags = normalized_tags(scene)
-    model_tags = normalized_tags(model)
-    look_tags = normalized_tags(look)
-    return 2 * len(scene_tags & model_tags) + 2 * len(model_tags & look_tags) + len(scene_tags & look_tags)
-
-
-def choose_pairings(manifest: dict[str, Any]) -> list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]]:
-    scenes = {item["id"]: item for item in manifest["scenes"]}
-    models = {item["id"]: item for item in manifest["models"]}
+def choose_pairings(
+    manifest: dict[str, Any],
+) -> list[tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]]:
+    references = {item["id"]: item for item in manifest["source_references"]}
+    models = {item["id"]: item for item in manifest.get("models", [])}
     looks = {item["id"]: item for item in manifest["looks"]}
     target = manifest["target_count"]
     explicit = manifest.get("pairings", [])
     if explicit:
-        selected = [(scenes[item["scene_id"]], models[item["model_id"]], looks[item["look_id"]]) for item in explicit]
+        selected = [
+            (
+                references[item["reference_id"]],
+                models.get(item.get("model_id")),
+                looks[item["look_id"]],
+            )
+            for item in explicit
+        ]
         invalid = [item for item in selected if not allowed(*item)]
         if invalid:
-            raise MasterPlanError("An explicit pairing violates a hard compatibility constraint")
+            raise MasterPlanError("An explicit pairing violates classification or compatibility constraints")
         if len(selected) < target:
             raise MasterPlanError(f"Only {len(selected)} explicit pairings exist for target_count={target}")
         return selected[:target]
 
-    candidates = [
-        (scene, model, look)
-        for scene, model, look in itertools.product(scenes.values(), models.values(), looks.values())
-        if allowed(scene, model, look)
-    ]
+    candidates: list[tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]] = []
+    for reference in references.values():
+        candidate_models: list[dict[str, Any] | None]
+        if reference["subject_mode"] == "on-model" and not reference.get("requires_review", True):
+            candidate_models = list(models.values())
+        elif reference["subject_mode"] == "product-only" and not reference.get("requires_review", True):
+            candidate_models = [None]
+        else:
+            continue
+        for model, look in itertools.product(candidate_models, looks.values()):
+            if allowed(reference, model, look):
+                candidates.append((reference, model, look))
     if len(candidates) < target:
+        unresolved = [
+            item["id"]
+            for item in references.values()
+            if item["subject_mode"] not in READY_SUBJECT_MODES or item.get("requires_review", True)
+        ]
         raise MasterPlanError(
-            f"Only {len(candidates)} unique compatible pairings exist for target_count={target}; add assets or curated looks"
+            f"Only {len(candidates)} compatible resolved pairings exist for target_count={target}; "
+            f"unresolved references: {unresolved}"
         )
 
-    rng = random.Random(f"{manifest['campaign_id']}:master-pairings")
+    rng = random.Random(f"{manifest['campaign_id']}:master-v2-pairings")
     rng.shuffle(candidates)
-    uses: dict[str, dict[str, int]] = {key: {} for key in ("scene", "model", "look", "product")}
-    selected: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
+    uses: dict[str, dict[str, int]] = {key: {} for key in ("reference", "model", "look", "product")}
+    selected: list[tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]] = []
     remaining = list(candidates)
     while len(selected) < target:
-        def rank(candidate: tuple[dict[str, Any], dict[str, Any], dict[str, Any]]) -> tuple[int, int, int]:
-            scene, model, look = candidate
-            product_reuse = sum(uses["product"].get(value, 0) for value in look["items"].values())
+        def rank(candidate: tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]) -> tuple[int, int]:
+            reference, model, look = candidate
+            product_reuse = sum(
+                uses["product"].get(product_id, 0)
+                for _, product_id in ordered_look_products(look)
+            )
             reuse = (
-                4 * uses["scene"].get(scene["id"], 0)
-                + 4 * uses["model"].get(model["id"], 0)
+                4 * uses["reference"].get(reference["id"], 0)
+                + (4 * uses["model"].get(model["id"], 0) if model else 0)
                 + 2 * uses["look"].get(look["id"], 0)
                 + product_reuse
             )
-            return (reuse - 3 * compatibility_score(scene, model, look), reuse, len(selected))
+            return (reuse - 3 * compatibility_score(reference, model, look), reuse)
 
         best = min(range(len(remaining)), key=lambda index: rank(remaining[index]))
-        scene, model, look = remaining.pop(best)
-        selected.append((scene, model, look))
-        for kind, identifier in (("scene", scene["id"]), ("model", model["id"]), ("look", look["id"])):
-            uses[kind][identifier] = uses[kind].get(identifier, 0) + 1
-        for product_id in look["items"].values():
+        reference, model, look = remaining.pop(best)
+        selected.append((reference, model, look))
+        uses["reference"][reference["id"]] = uses["reference"].get(reference["id"], 0) + 1
+        if model:
+            uses["model"][model["id"]] = uses["model"].get(model["id"], 0) + 1
+        uses["look"][look["id"]] = uses["look"].get(look["id"], 0) + 1
+        for _, product_id in ordered_look_products(look):
             uses["product"][product_id] = uses["product"].get(product_id, 0) + 1
     return selected
 
@@ -350,66 +501,123 @@ def attachment_range(start: int, count: int) -> str:
 
 
 def build_attachments(
-    scene: dict[str, Any], model: dict[str, Any], look: dict[str, Any], products: dict[str, dict[str, Any]]
+    reference: dict[str, Any],
+    model: dict[str, Any] | None,
+    look: dict[str, Any],
+    products: dict[str, dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    attachments = [{"index": 1, "role": "scene", "id": scene["id"], "path": scene["image"]}]
-    for path in model["images"]:
-        attachments.append({"index": len(attachments) + 1, "role": "model-card", "id": model["id"], "path": path})
-    for slot in PRODUCT_SLOTS:
-        product_id = look["items"].get(slot)
-        if not product_id:
+    attachments = [
+        {"index": 1, "role": "source-reference", "id": reference["id"], "path": reference["image"]}
+    ]
+    if model:
+        for path in model["images"]:
+            attachments.append(
+                {"index": len(attachments) + 1, "role": "model-card", "id": model["id"], "path": path}
+            )
+    seen_products: set[str] = set()
+    for slot, product_id in ordered_look_products(look):
+        if product_id in seen_products:
             continue
+        seen_products.add(product_id)
         for path in products[product_id]["images"]:
-            attachments.append({"index": len(attachments) + 1, "role": f"product:{slot}", "id": product_id, "path": path})
+            attachments.append(
+                {
+                    "index": len(attachments) + 1,
+                    "role": f"product:{slot}",
+                    "id": product_id,
+                    "path": path,
+                }
+            )
     return attachments
 
 
-def build_prompt(manifest: dict[str, Any], job: dict[str, Any], products: dict[str, dict[str, Any]]) -> str:
-    mode = manifest.get("scene_reference_mode", "locked-composition")
-    model_refs = [item for item in job["attachments"] if item["role"] == "model-card"]
-    model_range = attachment_range(model_refs[0]["index"], len(model_refs))
-    if mode == "vibe-reference":
-        opening = (
-            "附件 1 只作为氛围与概念参考，不是构图母版。继承材质、光线语言、色彩、颗粒与整体情绪，"
-            "但创建明显不同的地点、背景、构图、镜头和人物姿势。"
-        )
-        model_line = f"新场景主角使用{model_range}中同一个模特：{job['model']['description']}。"
+def product_attachment_range(job: dict[str, Any], product_id: str) -> str:
+    refs = [
+        item for item in job["attachments"]
+        if item["role"].startswith("product:") and item["id"] == product_id
+    ]
+    if not refs:
+        raise MasterPlanError(f"Job {job['job_id']} has no attachments for product {product_id}")
+    return attachment_range(refs[0]["index"], len(refs))
+
+
+def build_prompt(
+    manifest: dict[str, Any], job: dict[str, Any], products: dict[str, dict[str, Any]]
+) -> str:
+    reference = job["source_reference"]
+    look = job["look"]
+    reference_mode = reference["reference_mode"]
+    subject_mode = reference["subject_mode"]
+    format_type = reference["format_type"]
+    if subject_mode == "on-model":
+        model_refs = [item for item in job["attachments"] if item["role"] == "model-card"]
+        model_range = attachment_range(model_refs[0]["index"], len(model_refs))
+        if reference_mode == "vibe-reference":
+            opening = (
+                f"附件 1 是 {format_type} 氛围参考，不是构图母版。继承材质、光线语言、色彩、颗粒与整体情绪，"
+                "但创建明显不同的地点、构图、镜头和人物姿势。"
+            )
+            model_line = f"新画面主角使用{model_range}中同一个模特：{job['model']['description']}。"
+        else:
+            opening = f"附件 1 是唯一的 {format_type} 场景与构图母版。"
+            model_line = (
+                f"把附件 1 中原人物替换成{model_range}里的同一个模特：{job['model']['description']}。"
+                "身份来自模卡，姿势与身体位置来自附件 1。"
+            )
+        lines = [opening, model_line, "", "逐项替换："]
+        for number, (slot, product_id) in enumerate(ordered_look_products(look), 1):
+            product = products[product_id]
+            line = (
+                f"{number}. 将原{SLOT_LABELS[slot]}替换为{product_attachment_range(job, product_id)}中的 "
+                f"{product['name']}"
+            )
+            notes = str(product.get("notes") or "").strip().rstrip("。.")
+            if notes:
+                line += f"；{notes}"
+            lines.append(line + "。")
+        if reference_mode == "locked-composition":
+            lines.extend(
+                [
+                    "",
+                    "严格保留附件 1 的姿势、动作、表情、视线、手脚位置、人物大小、裁切、镜头、透视、背景、构图、光线、阴影、颗粒与整体质感。",
+                    "服装只做适应该身体与姿势所需的透视、褶皱、张力和遮挡，不得重新设计产品或保留已分配 slot 的原服装。",
+                ]
+            )
+        else:
+            lines.append("新画面必须与附件 1 的空间、画面结构、镜头和姿势有清晰区别，同时保持相同氛围语言。")
     else:
-        opening = "附件 1 是唯一场景与构图母版。"
-        model_line = (
-            f"把附件 1 中原人物替换成{model_range}里的同一个模特：{job['model']['description']}。"
-            "身份来自模卡，姿势与身体位置来自附件 1。"
-        )
-    lines = [opening, model_line, "", "逐项替换："]
-    number = 1
-    for slot in PRODUCT_SLOTS:
-        product_id = job["look"]["items"].get(slot)
-        if not product_id:
-            continue
-        product = products[product_id]
-        refs = [item for item in job["attachments"] if item["role"] == f"product:{slot}" and item["id"] == product_id]
-        line = f"{number}. 将原{SLOT_LABELS[slot]}替换为{attachment_range(refs[0]['index'], len(refs))}中的 {product['name']}"
-        notes = str(product.get("notes") or "").strip().rstrip("。.")
-        if notes:
-            line += f"；{notes}"
-        lines.append(line + "。")
-        number += 1
-    if mode == "locked-composition":
-        lines.extend(
-            [
-                "",
-                "严格保留附件 1 的姿势、动作、表情、视线、手脚位置、人物大小、裁切、镜头、透视、背景、构图、光线、颗粒与整体质感。",
-                "服装只为该身体和姿势适配必要的透视、褶皱、张力与遮挡，不得重新设计产品，也不要保留已分配 slot 的原服装。",
-            ]
-        )
-    else:
-        lines.extend(
-            [
-                "",
-                "新场景必须与附件 1 的空间、画面结构、镜头和姿势有清晰区别，同时保持相同的氛围语言。",
-                "严格保持目标商品的身份和结构，只做自然穿着所需的褶皱、张力、遮挡与透视适配。",
-            ]
-        )
+        if reference_mode == "vibe-reference":
+            opening = (
+                f"附件 1 是 product-only / {format_type} 氛围参考。继承材质、光线语言、色彩、颗粒与整体情绪，"
+                "但创建明显不同的产品构图。"
+            )
+        else:
+            opening = f"附件 1 是唯一的 product-only / {format_type} 产品构图母版。"
+        lines = [opening, "不使用模特，也不执行人物身份替换。", "", "逐个 placement 替换："]
+        placements = look["placements"]
+        for number, placement in enumerate(placements, 1):
+            product_id = placement["product_id"]
+            product = products[product_id]
+            region = str(placement.get("source_region") or placement["placement_id"])
+            line = (
+                f"{number}. 将 {placement['placement_id']}（{region}）的原商品替换为"
+                f"{product_attachment_range(job, product_id)}中的 {product['name']}"
+            )
+            notes = str(product.get("notes") or "").strip().rstrip("。.")
+            if notes:
+                line += f"；{notes}"
+            lines.append(line + "。")
+        if reference_mode == "locked-composition":
+            lines.extend(
+                [
+                    "",
+                    "严格保留附件 1 的商品数量、空间位置、旋转角度、相对尺寸、前后遮挡、layer order、裁切、表面、背景、镜头、透视、光线、阴影、褶皱与摄影质感。",
+                    "产品只做适应该表面与摆放状态所需的自然褶皱、重力、接触阴影、遮挡和透视，不得融合不同产品或保留已分配 placement 的原商品。",
+                ]
+            )
+        else:
+            lines.append("创建新的产品构图，同时保持附件 1 的氛围、材质与光线语言。")
+        lines.append("不得新增人物、身体、手、衣架、mannequin 或穿着状态，除非已解决的 reference contract 明确要求保留。")
     lines.append("只生成 1 张与该 pairing 对应的成片。")
     for requirement in manifest.get("negative_requirements", []):
         lines.append(f"不要：{requirement}")
@@ -417,40 +625,64 @@ def build_prompt(manifest: dict[str, Any], job: dict[str, Any], products: dict[s
 
 
 def command_init(args: argparse.Namespace) -> None:
-    models_dir = Path(args.models_dir).expanduser().resolve()
-    scenes_dir = Path(args.scenes_dir).expanduser().resolve()
+    raw_references = args.references_dir or args.scenes_dir
+    if not raw_references:
+        raise MasterPlanError("Provide --references-dir (or deprecated --scenes-dir)")
+    if args.references_dir and args.scenes_dir:
+        raise MasterPlanError("Use only one of --references-dir or --scenes-dir")
+    references_dir = Path(raw_references).expanduser().resolve()
     products_dir = Path(args.products_dir).expanduser().resolve()
-    for label, path in (("models", models_dir), ("scenes", scenes_dir), ("products", products_dir)):
+    models_dir = Path(args.models_dir).expanduser().resolve() if args.models_dir else None
+    for label, path in (("references", references_dir), ("products", products_dir)):
         if not path.is_dir():
             raise MasterPlanError(f"{label} directory not found: {path}")
-    models = scan_groups(models_dir)
-    scenes = [
+    if models_dir and not models_dir.is_dir():
+        raise MasterPlanError(f"models directory not found: {models_dir}")
+
+    models = scan_groups(models_dir) if models_dir else []
+    references = [
         {
             "id": stable_id(Path(raw).stem),
             "name": Path(raw).stem,
             "image": raw,
             "source_url": "",
-            "description": "Describe pose, crop, camera, occlusion, background, light, grain, and styling context.",
+            "subject_mode": "unclassified",
+            "format_type": "unclassified",
+            "reference_mode": "locked-composition",
+            "classification_confidence": None,
+            "classification_evidence": "",
+            "requires_review": True,
+            "description": "Describe subjects, replacement targets, count, crop, camera, occlusion, background, light, shadow, texture, and layout.",
             "tags": [],
             "compatible_model_ids": [],
             "usage_status": "unverified",
         }
-        for raw in image_files(scenes_dir, recursive=True)
+        for raw in image_files(references_dir, recursive=True)
     ]
     products = scan_products(products_dir)
-    if not models or not scenes or not products:
-        raise MasterPlanError("models, scenes, and products must each contain images")
+    if not references or not products:
+        raise MasterPlanError("references and products must each contain images")
     manifest = {
+        "manifest_version": 2,
         "campaign_id": stable_id(args.campaign_id or products_dir.name),
         "target_count": args.target_count,
-        "scene_reference_mode": "locked-composition",
         "models": [
-            {**model, "description": "Describe face, hair, grooming, skin tone, body proportions, presentation, and styling vocabulary.", "tags": []}
+            {
+                **model,
+                "description": "Describe face, hair, grooming, skin tone, body proportions, presentation, and styling vocabulary.",
+                "tags": [],
+            }
             for model in models
         ],
-        "scenes": scenes,
+        "source_references": references,
         "products": [
-            {**product, "source_url": "", "notes": "Record exact silhouette, color, graphics, material, seams, hardware, and construction.", "tags": [], "usage_status": "unverified"}
+            {
+                **product,
+                "source_url": "",
+                "notes": "Record exact silhouette, colorway, graphics, material, seams, hardware, and construction.",
+                "tags": [],
+                "usage_status": "unverified",
+            }
             for product in products
         ],
         "looks": [],
@@ -469,35 +701,47 @@ def command_plan(args: argparse.Namespace) -> None:
     products = {item["id"]: item for item in manifest["products"]}
     selected = choose_pairings(manifest)
     jobs: list[dict[str, Any]] = []
-    for index, (scene, model, look) in enumerate(selected, 1):
+    for index, (reference, model, look) in enumerate(selected, 1):
         job = {
             "job_id": f"{stable_id(manifest['campaign_id'])}-{index:03d}-source-original",
             "artifact_count": 1,
-            "scene_reference_mode": manifest.get("scene_reference_mode", "locked-composition"),
-            "scene": scene,
+            "subject_mode": reference["subject_mode"],
+            "format_type": reference["format_type"],
+            "reference_mode": reference["reference_mode"],
+            "scene_reference_mode": reference["reference_mode"],
+            "source_reference": reference,
+            "scene": reference,
             "model": model,
             "look": look,
-            "attachments": build_attachments(scene, model, look, products),
+            "attachments": build_attachments(reference, model, look, products),
         }
         job["prompt"] = build_prompt(manifest, job, products)
         jobs.append(job)
     fingerprint = hashlib.sha256(
         json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
+    unresolved = [
+        item["id"]
+        for item in manifest["source_references"]
+        if item["subject_mode"] not in READY_SUBJECT_MODES or item.get("requires_review", True)
+    ]
     plan = {
         "planner": "pisr-aigc-master",
         "planner_version": PLANNER_VERSION,
+        "manifest_version": 2,
         "campaign_id": manifest["campaign_id"],
         "manifest_fingerprint": fingerprint,
-        "scene_reference_mode": manifest.get("scene_reference_mode", "locked-composition"),
         "pairing_count": len(jobs),
         "target_count": len(jobs),
+        "unresolved_reference_ids": unresolved,
         "jobs": jobs,
     }
     current_assets = {
+        "manifest_version": 2,
         "campaign_id": manifest["campaign_id"],
-        "models": manifest["models"],
-        "scenes": manifest["scenes"],
+        "models": manifest.get("models", []),
+        "source_references": manifest["source_references"],
+        "scenes": manifest["source_references"],
         "products": manifest["products"],
         "looks": manifest["looks"],
     }
@@ -517,21 +761,30 @@ def command_plan(args: argparse.Namespace) -> None:
         ),
         encoding="utf-8",
     )
-    print(json.dumps({"output_dir": str(output_dir), "jobs": len(jobs)}, indent=2))
+    print(
+        json.dumps(
+            {"output_dir": str(output_dir), "jobs": len(jobs), "unresolved_references": unresolved},
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
 
 
 def parser() -> argparse.ArgumentParser:
-    result = argparse.ArgumentParser(description="PISR creative sourcing, styling, matching, and replacement planner")
+    result = argparse.ArgumentParser(
+        description="PISR Master V2 unified-reference creative planner"
+    )
     commands = result.add_subparsers(dest="command", required=True)
-    init = commands.add_parser("init", help="Create a starter three-input master manifest")
-    init.add_argument("--models-dir", required=True)
-    init.add_argument("--scenes-dir", required=True)
+    init = commands.add_parser("init", help="create a Master V2 unified-reference manifest")
+    init.add_argument("--references-dir")
+    init.add_argument("--scenes-dir", help="deprecated alias for --references-dir")
+    init.add_argument("--models-dir")
     init.add_argument("--products-dir", required=True)
     init.add_argument("--output", required=True)
     init.add_argument("--campaign-id", default="")
     init.add_argument("--target-count", type=int, default=48)
     init.set_defaults(func=command_init)
-    plan = commands.add_parser("plan", help="Validate curated looks and build deterministic jobs")
+    plan = commands.add_parser("plan", help="validate curated V2 looks and build jobs")
     plan.add_argument("--manifest", required=True)
     plan.add_argument("--output-dir", required=True)
     plan.set_defaults(func=command_plan)

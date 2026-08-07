@@ -3,7 +3,7 @@
 ## Contents
 
 1. Search boundary
-2. Scene discovery
+2. Unified Source Reference discovery
 3. Model-card discovery
 4. Product-reference capture
 5. Qualification and lineage
@@ -19,29 +19,40 @@ when the original image is available.
 Record the original page URL, source platform, capture date, and usage status.
 Pinterest is a discovery surface, not proof of ownership or usage permission.
 
-## 2. Scene discovery
+## 2. Unified Source Reference discovery
 
-Build searches from five axes:
+Store person-containing scenes and product-only formats together as Source
+References. For on-model discovery, build searches from five axes:
 
 `person/action + location + camera/crop + lighting + editorial style`
 
 Examples include seated library portrait, full-body stairwell streetwear,
 low-angle convenience-store flash, or side-profile studio hard light.
 
-Select scenes that:
+For product-only discovery, build searches from:
 
-- contain a clearly readable person and pose;
-- have sufficient face, limb, garment, and contact-point information;
+`product count/category + surface + arrangement + camera + lighting/style`
+
+Examples include three-sweatshirt floor flat lay, accessory tabletop still
+life, single-shoe studio packshot, or layered product collage.
+
+Select references that:
+
+- contain either a readable person/pose or a readable product-only layout;
+- expose sufficient identity/garment evidence for on-model work or sufficient
+  product count, placement, overlap, surface, and shadow evidence for
+  product-only work;
 - offer a strong camera, crop, composition, subject scale, and lighting idea;
 - contain garments that can be mapped to the available product slots;
 - do not rely on extreme occlusion, impossible perspective, or unreadable body
   geometry for their appeal;
 - are strong enough to use as-is rather than requiring arbitrary variants.
 
-Record the intended mode. In `locked-composition`, the scene supplies pose,
-crop, camera, perspective, subject scale, background, light, and texture. In
-`vibe-reference`, it supplies only atmosphere, materiality, lighting language,
-color response, grain, and broad concept.
+Record `subject_mode`, `format_type`, `reference_mode`, confidence, evidence,
+and review status. In `locked-composition`, the reference supplies subject
+count and placement, crop, camera, perspective, scale, background, light, and
+texture. In `vibe-reference`, it supplies atmosphere, materiality, lighting
+language, color response, grain, and broad concept.
 
 ## 3. Model-card discovery
 
