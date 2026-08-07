@@ -89,6 +89,8 @@ model/scene/look objects, attachment mappings, and the task-specific prompt.
 - Hand the same backend-neutral planning files to `pisr-aigc-lovart` or
   `pisr-aigc-imagen`; the selected executor appends its own quality, reference,
   ratio, and execution state without changing creative decisions.
-- Let the selected executor own the final `results/` ratio layout. Ratio
-  adjustment and naming operate later without changing Master planning
-  metadata.
+- Keep every user-facing image flat in the shared `results/` directory across
+  all executors and downstream stages. Never create ratio subfolders; record
+  ratio identity in `ratio-plan.json` and use collision-safe pre-naming
+  filenames. Ratio adjustment and naming operate later without changing Master
+  planning metadata.

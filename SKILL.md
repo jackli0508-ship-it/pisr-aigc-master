@@ -60,6 +60,11 @@ prefix. Keep the existing concise batch, model, and test-purpose name after the
 date, for example `2026-08-06-Batch-03-GPT-Image-2-High-Test`. Put resumable
 state in `run/` and final user-facing assets in `results/`.
 
+Keep all generated and transformed image deliverables flat directly inside
+`results/` across every downstream stage. Do not create `1x1/`, `9x16/`, or
+other ratio subfolders; record ratio identity in execution metadata and use
+collision-safe temporary filenames before Naming.
+
 When resuming the same task, reuse its original folder and original date; do
 not rename it to the current date. Pass the exact task folder to downstream
 skills. `pisr-aigc-lovart` and `pisr-aigc-naming` must not create or rename a
