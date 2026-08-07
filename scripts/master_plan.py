@@ -10,6 +10,7 @@ import itertools
 import json
 from pathlib import Path
 import random
+import re
 import sys
 from typing import Any
 
@@ -28,6 +29,14 @@ SUBJECT_MODES = {"on-model", "product-only", "hybrid", "unclassified"}
 REFERENCE_MODES = {"locked-composition", "vibe-reference"}
 READY_SUBJECT_MODES = {"on-model", "product-only"}
 PLANNER_VERSION = 2
+SALES_TIER_WEIGHTS = {"high": 3, "medium": 2, "low": 1, "unranked": 0}
+SALES_REUSE_FACTORS = {"high": 0.5, "medium": 1.0, "low": 1.5, "unranked": 1.0}
+SALES_TIER_PREFIX = re.compile(
+    r"^\s*(?:【\s*([高中低])\s*】|\[\s*([高中低])\s*\]|"
+    r"\(\s*([高中低])\s*\)|（\s*([高中低])\s*）|"
+    r"([高中低])(?=\s|[-_—–:：]))[\s\-_—–:：]*"
+)
+SALES_TIER_FROM_CHINESE = {"高": "high", "中": "medium", "低": "low"}
 
 
 class MasterPlanError(RuntimeError):
@@ -56,6 +65,40 @@ def write_json(path: Path, value: Any) -> None:
 def stable_id(value: str) -> str:
     cleaned = "".join(char.lower() if char.isalnum() else "-" for char in value)
     return "-".join(part for part in cleaned.split("-") if part)[:80] or "item"
+
+
+def parse_sales_tier(value: str) -> tuple[str, str]:
+    """Return a clean official name and its filename-derived sales tier."""
+    original = value.strip()
+    match = SALES_TIER_PREFIX.match(original)
+    if not match:
+        return original, "unranked"
+    marker = next(group for group in match.groups() if group)
+    clean_name = original[match.end():].strip()
+    if not clean_name:
+        return original, "unranked"
+    return clean_name, SALES_TIER_FROM_CHINESE[marker]
+
+
+def product_record(name: str, images: list[str], category: str) -> dict[str, Any]:
+    clean_name, sales_tier = parse_sales_tier(name)
+    return {
+        "id": stable_id(clean_name),
+        "name": clean_name,
+        "images": images,
+        "category": category,
+        "sales_tier": sales_tier,
+        "sales_weight": SALES_TIER_WEIGHTS[sales_tier],
+    }
+
+
+def product_sales_tier(product: dict[str, Any]) -> str:
+    tier = str(product.get("sales_tier") or "unranked").strip().lower()
+    if tier not in SALES_TIER_WEIGHTS:
+        raise MasterPlanError(
+            f"Product {product.get('id', 'unknown')} has unsupported sales_tier: {tier}"
+        )
+    return tier
 
 
 def required_text(item: dict[str, Any], field: str, label: str) -> str:
@@ -122,7 +165,7 @@ def infer_category(name: str) -> str:
         "bottom": ("bottom", "pant", "trouser", "jean", "short", "skirt", "裤", "下装", "裙"),
         "shoes": ("shoe", "sneaker", "boot", "loafer", "鞋", "靴"),
         "outerwear": ("outerwear", "jacket", "coat", "blazer", "夹克", "外套", "西装"),
-        "accessory": ("accessory", "hat", "cap", "bag", "jewelry", "necklace", "帽", "包", "配饰"),
+        "accessory": ("accessory", "accessories", "hat", "cap", "bag", "jewelry", "necklace", "帽", "包", "配饰"),
     }
     for category, candidates in keywords.items():
         if any(candidate in lowered for candidate in candidates):
@@ -139,35 +182,14 @@ def scan_products(path: Path) -> list[dict[str, Any]]:
             for product_dir in nested:
                 images = image_files(product_dir, recursive=True)
                 if images:
-                    products.append(
-                        {
-                            "id": stable_id(product_dir.name),
-                            "name": product_dir.name,
-                            "images": images,
-                            "category": category,
-                        }
-                    )
+                    products.append(product_record(product_dir.name, images, category))
             continue
         images = image_files(child, recursive=True)
         if images:
-            products.append(
-                {
-                    "id": stable_id(child.name),
-                    "name": child.name,
-                    "images": images,
-                    "category": category,
-                }
-            )
+            products.append(product_record(child.name, images, category))
     for raw in image_files(path):
         image = Path(raw)
-        products.append(
-            {
-                "id": stable_id(image.stem),
-                "name": image.stem,
-                "images": [raw],
-                "category": infer_category(image.stem),
-            }
-        )
+        products.append(product_record(image.stem, [raw], infer_category(image.stem)))
     return products
 
 
@@ -301,6 +323,13 @@ def validate_manifest(manifest: dict[str, Any], manifest_path: Path) -> None:
             raise MasterPlanError(f"Product {product_id} has unsupported category: {category}")
         validate_image_list(product.get("images"), f"Product {product_id}")
         normalized_tags(product)
+        sales_tier = product_sales_tier(product)
+        sales_weight = product.get("sales_weight", SALES_TIER_WEIGHTS[sales_tier])
+        if sales_weight != SALES_TIER_WEIGHTS[sales_tier]:
+            raise MasterPlanError(
+                f"Product {product_id}.sales_weight must be {SALES_TIER_WEIGHTS[sales_tier]} "
+                f"for sales_tier={sales_tier}"
+            )
 
     looks = manifest.get("looks")
     if not isinstance(looks, list) or not looks:
@@ -417,12 +446,22 @@ def compatibility_score(
     )
 
 
+def look_sales_priority(
+    look: dict[str, Any], products: dict[str, dict[str, Any]]
+) -> float:
+    product_ids = [product_id for _, product_id in ordered_look_products(look)]
+    weights = [SALES_TIER_WEIGHTS[product_sales_tier(products[item])] for item in product_ids]
+    hero_weight = SALES_TIER_WEIGHTS[product_sales_tier(products[look["hero_product_id"]])]
+    return 2 * hero_weight + (sum(weights) / len(weights))
+
+
 def choose_pairings(
     manifest: dict[str, Any],
 ) -> list[tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]]:
     references = {item["id"]: item for item in manifest["source_references"]}
     models = {item["id"]: item for item in manifest.get("models", [])}
     looks = {item["id"]: item for item in manifest["looks"]}
+    products = {item["id"]: item for item in manifest["products"]}
     target = manifest["target_count"]
     explicit = manifest.get("pairings", [])
     if explicit:
@@ -470,10 +509,11 @@ def choose_pairings(
     selected: list[tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]] = []
     remaining = list(candidates)
     while len(selected) < target:
-        def rank(candidate: tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]) -> tuple[int, int]:
+        def rank(candidate: tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]) -> tuple[float, float]:
             reference, model, look = candidate
             product_reuse = sum(
                 uses["product"].get(product_id, 0)
+                * SALES_REUSE_FACTORS[product_sales_tier(products[product_id])]
                 for _, product_id in ordered_look_products(look)
             )
             reuse = (
@@ -482,7 +522,11 @@ def choose_pairings(
                 + 2 * uses["look"].get(look["id"], 0)
                 + product_reuse
             )
-            return (reuse - 3 * compatibility_score(reference, model, look), reuse)
+            sales_priority = look_sales_priority(look, products)
+            return (
+                reuse - 3 * compatibility_score(reference, model, look) - sales_priority,
+                reuse,
+            )
 
         best = min(range(len(remaining)), key=lambda index: rank(remaining[index]))
         reference, model, look = remaining.pop(best)

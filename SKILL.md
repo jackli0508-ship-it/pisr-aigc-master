@@ -28,7 +28,8 @@ to switch.
 ## Responsibility boundary
 
 - This skill owns reference classification, source lineage, model/product
-  metadata, product-set and outfit curation, hero selection, compatibility,
+  metadata, filename-derived sales tiers, product-set and outfit curation,
+  hero selection, compatibility,
   placement mapping, replacement semantics, task-folder creation, planning
   metadata, and backend routing.
 - `pisr-aigc-lovart` owns Lovart execution, uploads, threads, concurrency,
@@ -91,23 +92,29 @@ them rather than blocking unrelated ready references when batch semantics allow.
 2. Reuse or create the dated task folder.
 3. Inventory models, products, and the single Source References folder.
 4. Deduplicate and group model/product views without mixing identities,
-   revisions, or colorways.
+   revisions, or colorways. Parse any leading product-name `高` / `中` / `低`
+   marker before cleaning the official name; preserve it as structured sales
+   metadata rather than passing it to Naming.
 5. Visually classify every source reference and store the three classification
    axes, confidence, evidence, and review status.
 6. Describe models only when on-model references require identity transfer.
 7. Describe each reference's replaceable subjects, count, crop, camera,
    perspective, occlusions, background, light, shadow, texture, and layout.
 8. Record every product's official name, category, views, URL, fidelity notes,
-   colorway, and construction details.
-9. Curate an on-model outfit or product-only product set. Choose a hero, test
-   silhouette/material/color hierarchy, and reject combinations that require
-   redesigning supplied products.
+   colorway, construction details, `sales_tier`, and `sales_weight`.
+9. Curate an on-model outfit or product-only product set. Apply sales tier as a
+   soft selection and visibility preference: high may recur more and is
+   preferred as a clearly readable hero, medium is baseline, and low appears
+   less often. Choose a hero, test silhouette/material/color hierarchy, and
+   reject combinations that require redesigning supplied products.
 10. For on-model jobs, map one product per wearable slot and match a model.
     For product-only jobs, create explicit `placements` mapping every visible
     source instance to one product and layer position; the same category may
     appear more than once.
 11. Apply hard compatibility IDs and soft tags, then build balanced unique
-    reference/model/look pairings. Product-only pairings have no model.
+    reference/model/look pairings with sales-aware reuse. Product-only pairings
+    have no model. Never let sales tier override physical compatibility,
+    category/placement coverage, product fidelity, or batch-level diversity.
 12. Compile deterministic attachments: source reference, optional model views,
     then product views grouped by slot and product ID.
 13. Write the type-specific replacement prompt. Never use the on-model contract
@@ -154,6 +161,9 @@ transition, but all new manifests use `source_references`.
 - Every on-model wearable slot maps one-to-one to an authoritative product.
 - Every pairing passes hard constraints and retains complete `look.items` for
   Naming.
+- Product-name sales markers are stored as structured metadata, removed from
+  official names, and influence selection frequency and hero visibility without
+  becoming a hard placement rule.
 - `current-assets.json` preserves official product names and reference
   classifications.
 - The generation backend is explicit before execution.

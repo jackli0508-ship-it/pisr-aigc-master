@@ -35,6 +35,8 @@ Use UTF-8 JSON and absolute local image paths.
     "id": "sweatshirt-a",
     "name": "Official Sweatshirt A",
     "category": "top",
+    "sales_tier": "high",
+    "sales_weight": 3,
     "images": ["/absolute/products/a/front.jpg"],
     "source_url": "",
     "notes": "Preserve neckline, wash, cuffs, and hem.",
@@ -61,6 +63,20 @@ Use UTF-8 JSON and absolute local image paths.
 ```
 
 `models` may be empty only when no planned job is `on-model`.
+
+## Product sales priority
+
+Parse a leading Chinese sales marker from a product folder or filename before
+normalizing its official name. Supported examples include `【高】Product`,
+`[中] Product`, `（低）Product`, `高_Product`, `中-Product`, and `低 Product`.
+Store the result as `sales_tier` with one of `high`, `medium`, `low`, or
+`unranked`, and store the corresponding fixed `sales_weight` as `3`, `2`, `1`,
+or `0`. Remove the marker from `product.name` so it never reaches final Naming.
+
+Treat the tier as a soft ranking signal. Prefer high-tier products for repeated
+exposure and hero placement; use medium as baseline and low less frequently.
+Compatibility, product fidelity, explicit pairings, and source placement
+coverage remain authoritative.
 
 ## Classification contract
 

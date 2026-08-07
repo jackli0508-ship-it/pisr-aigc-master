@@ -15,6 +15,15 @@ Choose one hero product per look. Give it the clearest silhouette or graphic
 read and make supporting pieces quieter. Do not combine several products that
 all demand attention unless deliberate maximalism is part of the brief.
 
+Treat a leading product-name `高` / `中` / `低` marker as sales priority, not as
+part of the official product name. Normalize it to `sales_tier` and use the
+fixed weights `high=3`, `medium=2`, `low=1`; unmarked products are
+`unranked=0`. High-tier products may recur more often and should preferentially
+receive clear hero visibility. Medium-tier products use baseline exposure.
+Low-tier products remain eligible but should appear less often. This is a soft
+commercial signal: scene fit, wearable slot, placement coverage, product
+fidelity, and a varied batch remain hard constraints.
+
 ## 2. Outfit construction
 
 A normal full look contains one top, one bottom, one pair of shoes, and optional
@@ -66,8 +75,11 @@ or `full-body`.
 
 Prefer explicit pairings when the creative choice is deliberate. Otherwise
 balance reuse of Source References, models, looks, and products while rewarding
-tag agreement. Never invent new looks or reference variants merely to satisfy a
-count.
+tag agreement and sales priority. Reduce the reuse penalty for high-tier
+products, use the normal penalty for medium-tier products, and raise it for
+low-tier products. Never invent new looks or reference variants merely to
+satisfy a count, and do not let high-tier repetition collapse the batch into
+near-identical looks.
 
 ## 6. Failure conditions
 
