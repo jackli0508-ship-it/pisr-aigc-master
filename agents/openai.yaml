@@ -1,4 +1,4 @@
 interface:
   display_name: "PISR AIGC Master"
-  short_description: "Plan PISR looks and choose Lovart or native Image"
-  default_prompt: "Use $pisr-aigc-master to plan this PISR image task, ask me to choose Lovart or ChatGPT native Image when needed, and route generation accordingly."
+  short_description: "Plan PISR looks and route to Lovart or Imagen"
+  default_prompt: "Use $pisr-aigc-master to plan this PISR image task, ask me to choose Lovart or ChatGPT native Image when needed, and hand the approved plan to the matching PISR executor."

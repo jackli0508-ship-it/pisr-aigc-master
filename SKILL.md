@@ -1,6 +1,6 @@
 ---
 name: pisr-aigc-master
-description: "Source, normalize, style, and plan PISR fashion-image transformations from model cards, person-containing scene references, and product URLs or local product assets, then route generation to either Lovart or ChatGPT native Image after an explicit user choice. Use when Codex must find and qualify source scenes or reference views, describe model identities, curate coherent outfits, choose hero products, match models and looks to scenes, define locked-composition or vibe-reference behavior, map exact person-and-garment replacements, or produce plan.json/current-assets.json for downstream generation, ratio adjustment, and naming workflows."
+description: "Source, normalize, style, and plan PISR fashion-image transformations from model cards, person-containing scene references, and product URLs or local product assets, then route execution to either pisr-aigc-lovart or pisr-aigc-imagen after an explicit user choice. Use when Codex must find and qualify source scenes or reference views, describe model identities, curate coherent outfits, choose hero products, match models and looks to scenes, define locked-composition or vibe-reference behavior, map exact person-and-garment replacements, or produce plan.json/current-assets.json/prompts.jsonl for downstream generation, ratio, naming, and grain workflows."
 ---
 
 # PISR AIGC Master
@@ -10,8 +10,8 @@ Own the creative planning layer for source-driven PISR fashion images:
 `qualified scene + selected model identity + curated look -> one replacement plan`
 
 Keep planning backend-neutral. Before generation, route the completed plan and
-task-specific prompt block to the user-selected executor: `pisr-aigc-lovart`
-for Lovart or `imagegen` for ChatGPT native Image.
+task-specific prompt block to the user-selected PISR executor:
+`pisr-aigc-lovart` for Lovart or `pisr-aigc-imagen` for ChatGPT native Image.
 
 ## Generation-backend choice
 
@@ -21,8 +21,9 @@ ask the user to make this explicit choice:
 
 1. **Lovart** — use the existing Lovart API workflow, GPT Image 2 High,
    reference uploads, batch concurrency, resumable threads, and Lovart QA.
-2. **ChatGPT native Image** — use the native `imagegen` capability directly;
-   do not use Lovart credentials, projects, threads, or API calls.
+2. **ChatGPT native Image** — hand off to `pisr-aigc-imagen`, which owns native
+   Image reference packaging, generation, editing, and paired ratios; do not
+   use Lovart credentials, projects, threads, or API calls.
 
 Do not silently default to Lovart based on prior tasks. Do not ask again when
 the current request already names a backend. Planning-only requests do not
@@ -38,10 +39,13 @@ original backend unless the user explicitly requests a switch.
 - `pisr-aigc-lovart` owns credentials, uploads, model selection, native 2K,
   threads, concurrency, retries, downloads, technical QA, and delivery only
   when the user selects Lovart.
-- `imagegen` owns native image generation and editing when the user selects
-  ChatGPT native Image. Read and follow that skill before generating.
+- `pisr-aigc-imagen` owns native Image reference boards, the five-reference
+  limit, generation and editing, paired 9:16/1:1 consistency, native output QA,
+  resumable execution state, and delivery when the user selects ChatGPT native
+  Image.
 - `pisr-aigc-ratio-adjustment` owns crops and Lovart Canvas Expand after the
-  source-led master is generated.
+  Lovart source-led master is generated, plus separately requested local ratio
+  conversions. It does not own native Image paired-ratio generation.
 - `pisr-aigc-naming` owns final filenames from authoritative product metadata.
 
 ## Task-folder ownership
@@ -59,8 +63,8 @@ state in `run/` and final user-facing assets in `results/`.
 When resuming the same task, reuse its original folder and original date; do
 not rename it to the current date. Pass the exact task folder to downstream
 skills. `pisr-aigc-lovart` and `pisr-aigc-naming` must not create or rename a
-second total task folder for that workflow, and `imagegen` must write into the
-folder already established by this skill.
+second total task folder for that workflow, and `pisr-aigc-imagen` must write
+into the folder already established by this skill.
 
 Read [sourcing.md](references/sourcing.md) whenever references must be found,
 downloaded, or qualified. Read [styling-and-matching.md](references/styling-and-matching.md)
@@ -118,9 +122,9 @@ retain the source URL and official product name as lineage.
     - Lovart: hand `plan.json`, `current-assets.json`, and `prompts.jsonl` to
       `pisr-aigc-lovart`. Append its quality block without changing attachment
       numbering or transformation rules.
-    - ChatGPT native Image: read and follow `imagegen`, pass the applicable
-      local reference images and task-specific replacement prompt, and save
-      final assets in the same task folder's `results/` directory.
+    - ChatGPT native Image: hand `plan.json`, `current-assets.json`, and
+      `prompts.jsonl` to `pisr-aigc-imagen`. Do not package native references,
+      generate ratios, or call the generic `imagegen` tool from Master.
 
 ## Planning commands
 

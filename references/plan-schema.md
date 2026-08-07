@@ -86,6 +86,9 @@ model/scene/look objects, attachment mappings, and the task-specific prompt.
   ID remains compatible with PISR naming.
 - Preserve `job.look.items` exactly so naming can resolve product combinations.
 - Preserve exact official product names in `current-assets.json`.
-- Let `pisr-aigc-lovart` append its quality block and populate execution state.
-- Keep original generated masters flat in `results/`; ratio adjustment and
-  naming operate later without changing the planning metadata.
+- Hand the same backend-neutral planning files to `pisr-aigc-lovart` or
+  `pisr-aigc-imagen`; the selected executor appends its own quality, reference,
+  ratio, and execution state without changing creative decisions.
+- Let the selected executor own the final `results/` ratio layout. Ratio
+  adjustment and naming operate later without changing Master planning
+  metadata.

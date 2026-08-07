@@ -68,11 +68,12 @@ Write one concise task-specific block:
 5. state product-specific fidelity notes;
 6. request exactly one source-led result.
 
-Do not add the Lovart technical quality block here. `pisr-aigc-lovart` appends
-native-2K, anti-upscale, stability, anti-AI, execution, and delivery rules.
+Do not add backend-specific technical quality or ratio blocks here. The
+selected executor appends them: `pisr-aigc-lovart` for Lovart or
+`pisr-aigc-imagen` for ChatGPT native Image.
 
 ## 6. Creative review
 
 Warn when model identity, source composition, pose, scene, product construction,
 garment placement, hero-product legibility, outfit coherence, or scene fit
-drifts. Separate creative-plan problems from Lovart execution failures.
+drifts. Separate creative-plan problems from backend execution failures.
