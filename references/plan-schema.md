@@ -129,7 +129,9 @@ attachments, and the type-specific prompt. Job IDs remain
 ## Downstream contract
 
 - Preserve `job.look.items` and authoritative product names.
-- Hand the same plan to `pisr-aigc-lovart` or `pisr-aigc-imagen`.
+- Hand the same plan to `pisr-aigc-imagen` by default. Use
+  `pisr-aigc-lovart` only when the user explicitly selected Lovart, or when
+  resuming a task already recorded with Lovart.
 - Executors must respect the job's type-specific replacement contract and must
   not add a model to product-only jobs.
 - Keep every user-facing image flat in `results/`; record ratio identity in

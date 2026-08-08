@@ -1,13 +1,13 @@
 ---
 name: pisr-aigc-master
-description: "PISR AIGC Master V2: ingest unified Source References, visually classify each reference as on-model, product-only flat lay, tabletop, packshot, collage, or unresolved hybrid, then normalize assets, curate products and looks, build type-specific replacement plans, and route execution to pisr-aigc-lovart or pisr-aigc-imagen after an explicit backend choice. Use when Codex must plan PISR fashion transformations from mixed person-containing and product-only references without requiring users to separate Source Scenes from Source Formats."
+description: "PISR AIGC Master V2: ingest unified Source References, visually classify each reference as on-model, product-only flat lay, tabletop, packshot, collage, or unresolved hybrid, then normalize assets, curate products and looks, build type-specific replacement plans, and route image generation to pisr-aigc-imagen by default unless the user explicitly selects pisr-aigc-lovart. Use when Codex must plan PISR fashion transformations from mixed person-containing and product-only references without requiring users to separate Source Scenes from Source Formats."
 ---
 
 # PISR AIGC Master V2
 
 Own the creative-planning and routing layer for PISR source-led fashion images:
 
-`unified Source References -> per-reference classification -> curated plan -> selected executor`
+`unified Source References -> per-reference classification -> curated plan -> Imagen by default`
 
 Users may mix on-model scenes, flat lays, tabletop images, packshots, and other
 format references in one `Source References` folder. Keep that input experience
@@ -15,15 +15,19 @@ simple, but store an explicit internal classification for every reference.
 
 ## Generation-backend choice
 
-For every invocation that includes generation, determine whether the user
-already selected a backend. If not, ask before execution:
+For a new invocation that includes image generation, do not ask the user to
+choose a backend. Apply this routing order:
 
-1. **Lovart** — hand off to `pisr-aigc-lovart`.
-2. **ChatGPT native Image** — hand off to `pisr-aigc-imagen`.
+1. If the user explicitly requests **Lovart**, hand off to
+   `pisr-aigc-lovart`.
+2. If the user explicitly requests **Imagen**, ChatGPT native Image, or does
+   not specify a backend, hand off to `pisr-aigc-imagen`.
 
-Do not silently default from prior tasks. Planning-only requests do not require
-a backend choice. When resuming, retain the task's backend unless the user asks
-to switch.
+Treat Imagen as the default, not as an irreversible constraint. An explicit
+user choice always overrides the default. Planning-only requests do not execute
+a backend. When resuming an existing generation task, retain its recorded
+backend, including Lovart, unless the user asks to switch. Do not infer Lovart
+from credentials, an open Lovart canvas, or an unrelated prior task.
 
 ## Responsibility boundary
 
@@ -88,7 +92,8 @@ them rather than blocking unrelated ready references when batch semantics allow.
 
 ## Workflow
 
-1. Resolve planning-only versus generation and the backend checkpoint.
+1. Resolve planning-only versus generation. For a new generation task, route
+   to Imagen without asking unless the user explicitly selected Lovart.
 2. Reuse or create the dated task folder.
 3. Inventory models, products, and the single Source References folder.
 4. Deduplicate and group model/product views without mixing identities,
@@ -122,8 +127,9 @@ them rather than blocking unrelated ready references when batch semantics allow.
 14. Validate attachment accuracy, replacement-target count, placement coverage,
     official metadata, creative fit, and unresolved classifications.
 15. Write `run/plan.json`, `run/current-assets.json`, and `run/prompts.jsonl`.
-16. Hand the unchanged creative plan to `pisr-aigc-lovart` or
-    `pisr-aigc-imagen`. Master must not call a generic generation tool directly.
+16. Hand the unchanged creative plan to `pisr-aigc-imagen` by default, or to
+    `pisr-aigc-lovart` only when the user explicitly selected Lovart. Master
+    must not call a generic generation tool directly.
 
 ## Planning commands
 
@@ -166,6 +172,8 @@ transition, but all new manifests use `source_references`.
   becoming a hard placement rule.
 - `current-assets.json` preserves official product names and reference
   classifications.
-- The generation backend is explicit before execution.
+- Every new generation task has a resolved backend before execution: Imagen by
+  default, or Lovart when explicitly requested. Resumed tasks retain their
+  recorded backend unless the user requests a switch.
 - Prompts contain creative replacement semantics but not executor-specific
   credentials, concurrency, retries, output resolution, ratio, or naming rules.
