@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build deterministic PISR Master V2 plans from unified Source References."""
+"""Build deterministic PISR Master V3 plans from unified Source References."""
 
 from __future__ import annotations
 
@@ -28,7 +28,14 @@ SLOT_LABELS = {
 SUBJECT_MODES = {"on-model", "product-only", "hybrid", "unclassified"}
 REFERENCE_MODES = {"locked-composition", "vibe-reference"}
 READY_SUBJECT_MODES = {"on-model", "product-only"}
-PLANNER_VERSION = 2
+PIPELINE_BRANCHES = {"on-model", "product-focused", "graphic-composite", "unclassified"}
+READY_PIPELINE_BRANCHES = {"on-model", "product-focused", "graphic-composite"}
+BRANCH_SKILLS = {
+    "on-model": "pisr-aigc-on-model",
+    "product-focused": "pisr-aigc-product-focused",
+    "graphic-composite": "pisr-aigc-graphic-composite",
+}
+PLANNER_VERSION = 3
 SALES_TIER_WEIGHTS = {"high": 3, "medium": 2, "low": 1, "unranked": 0}
 SALES_REUSE_FACTORS = {"high": 0.5, "medium": 1.0, "low": 1.5, "unranked": 1.0}
 SALES_TIER_PREFIX = re.compile(
@@ -261,8 +268,8 @@ def validate_placements(look: dict[str, Any], product_ids: set[str]) -> None:
 def validate_manifest(manifest: dict[str, Any], manifest_path: Path) -> None:
     if manifest_path.suffix.lower() != ".json":
         raise MasterPlanError("Manifest must be a .json file")
-    if manifest.get("manifest_version") != 2:
-        raise MasterPlanError("Master V2 requires manifest_version=2")
+    if manifest.get("manifest_version") != 3:
+        raise MasterPlanError("Master V3 requires manifest_version=3")
     required_text(manifest, "campaign_id", "Manifest")
     target = manifest.get("target_count", 1)
     if not isinstance(target, int) or not 1 <= target <= 100:
@@ -296,6 +303,23 @@ def validate_manifest(manifest: dict[str, Any], manifest_path: Path) -> None:
         subject_mode = required_text(reference, "subject_mode", f"Source reference {reference_id}")
         if subject_mode not in SUBJECT_MODES:
             raise MasterPlanError(f"Source reference {reference_id} has unsupported subject_mode {subject_mode}")
+        pipeline_branch = required_text(reference, "pipeline_branch", f"Source reference {reference_id}")
+        if pipeline_branch not in PIPELINE_BRANCHES:
+            raise MasterPlanError(
+                f"Source reference {reference_id} has unsupported pipeline_branch {pipeline_branch}"
+            )
+        expected_skill = BRANCH_SKILLS.get(pipeline_branch)
+        branch_skill = str(reference.get("branch_skill") or "").strip()
+        if expected_skill and branch_skill != expected_skill:
+            raise MasterPlanError(
+                f"Source reference {reference_id}.branch_skill must be {expected_skill}"
+            )
+        if pipeline_branch == "on-model" and subject_mode != "on-model":
+            raise MasterPlanError(f"Source reference {reference_id}: on-model branch requires subject_mode=on-model")
+        if pipeline_branch == "product-focused" and subject_mode != "product-only":
+            raise MasterPlanError(
+                f"Source reference {reference_id}: product-focused branch requires subject_mode=product-only"
+            )
         required_text(reference, "format_type", f"Source reference {reference_id}")
         reference_mode = required_text(reference, "reference_mode", f"Source reference {reference_id}")
         if reference_mode not in REFERENCE_MODES:
@@ -308,7 +332,9 @@ def validate_manifest(manifest: dict[str, Any], manifest_path: Path) -> None:
         normalized_tags(reference)
         validate_compatible_ids(reference, "compatible_model_ids", model_ids, f"Source reference {reference_id}")
         resolved_on_model = resolved_on_model or (
-            subject_mode == "on-model" and not reference.get("requires_review", True)
+            pipeline_branch in {"on-model", "graphic-composite"}
+            and subject_mode in {"on-model", "hybrid"}
+            and not reference.get("requires_review", True)
         )
     if resolved_on_model and not models:
         raise MasterPlanError("At least one model is required for resolved on-model references")
@@ -378,24 +404,36 @@ def validate_manifest(manifest: dict[str, Any], manifest_path: Path) -> None:
             raise MasterPlanError(f"Duplicate pairing: {key}")
         seen_pairings.add(key)
         reference = references_by_id[reference_id]
-        if reference["subject_mode"] not in READY_SUBJECT_MODES or reference.get("requires_review", True):
+        if reference.get("pipeline_branch") not in READY_PIPELINE_BRANCHES or reference.get("requires_review", True):
             raise MasterPlanError(f"Pairing {index} uses unresolved reference {reference_id}")
-        if reference["subject_mode"] == "on-model" and model_id is None:
-            raise MasterPlanError(f"Pairing {index} needs model_id for on-model reference")
-        if reference["subject_mode"] == "product-only" and model_id is not None:
-            raise MasterPlanError(f"Pairing {index} must omit model_id for product-only reference")
+        if reference["pipeline_branch"] == "on-model" and model_id is None:
+            raise MasterPlanError(f"Pairing {index} needs model_id for on-model branch")
+        if reference["pipeline_branch"] == "product-focused" and model_id is not None:
+            raise MasterPlanError(f"Pairing {index} must omit model_id for product-focused branch")
+        if (reference["pipeline_branch"] == "graphic-composite"
+                and reference["subject_mode"] in {"on-model", "hybrid"}
+                and model_id is None):
+            raise MasterPlanError(f"Pairing {index} needs model_id for person-containing graphic composite")
         validate_pairing_contract(reference, looks_by_id[look_id])
 
 
 def validate_pairing_contract(reference: dict[str, Any], look: dict[str, Any]) -> None:
     look_products = ordered_look_products(look)
-    if reference["subject_mode"] == "on-model":
+    branch = reference.get("pipeline_branch")
+    if branch == "on-model":
         counts = Counter(slot for slot, _ in look_products)
         repeated = sorted(slot for slot, count in counts.items() if count > 1)
         if repeated:
             raise MasterPlanError(
                 f"On-model look {look['id']} has multiple products in wearable slot(s): {repeated}"
             )
+        return
+    if branch == "graphic-composite":
+        branch_plan = reference.get("branch_plan", {})
+        if not isinstance(branch_plan, dict):
+            raise MasterPlanError(f"Graphic-composite reference {reference['id']} needs object branch_plan")
+        # Module-level mappings are specialist-owned; Master only verifies the
+        # approved look remains present and the handoff is structurally valid.
         return
     placements = look.get("placements", [])
     if not placements:
@@ -411,17 +449,20 @@ def validate_pairing_contract(reference: dict[str, Any], look: dict[str, Any]) -
 def allowed(
     reference: dict[str, Any], model: dict[str, Any] | None, look: dict[str, Any]
 ) -> bool:
-    if reference["subject_mode"] not in READY_SUBJECT_MODES or reference.get("requires_review", True):
+    if reference.get("pipeline_branch") not in READY_PIPELINE_BRANCHES or reference.get("requires_review", True):
         return False
-    if reference["subject_mode"] == "on-model":
+    if reference["pipeline_branch"] == "on-model":
         if model is None:
             return False
         if reference.get("compatible_model_ids", []) and model["id"] not in reference["compatible_model_ids"]:
             return False
         if look.get("compatible_model_ids", []) and model["id"] not in look["compatible_model_ids"]:
             return False
-    elif model is not None:
+    elif reference["pipeline_branch"] == "product-focused" and model is not None:
         return False
+    elif reference["pipeline_branch"] == "graphic-composite":
+        if reference["subject_mode"] in {"on-model", "hybrid"} and model is None:
+            return False
     if look.get("compatible_reference_ids", []) and reference["id"] not in look["compatible_reference_ids"]:
         return False
     try:
@@ -483,10 +524,15 @@ def choose_pairings(
     candidates: list[tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]] = []
     for reference in references.values():
         candidate_models: list[dict[str, Any] | None]
-        if reference["subject_mode"] == "on-model" and not reference.get("requires_review", True):
+        if reference.get("pipeline_branch") == "on-model" and not reference.get("requires_review", True):
             candidate_models = list(models.values())
-        elif reference["subject_mode"] == "product-only" and not reference.get("requires_review", True):
+        elif reference.get("pipeline_branch") == "product-focused" and not reference.get("requires_review", True):
             candidate_models = [None]
+        elif (reference.get("pipeline_branch") == "graphic-composite"
+              and not reference.get("requires_review", True)):
+            candidate_models = (list(models.values())
+                                if reference["subject_mode"] in {"on-model", "hybrid"}
+                                else [None])
         else:
             continue
         for model, look in itertools.product(candidate_models, looks.values()):
@@ -496,14 +542,14 @@ def choose_pairings(
         unresolved = [
             item["id"]
             for item in references.values()
-            if item["subject_mode"] not in READY_SUBJECT_MODES or item.get("requires_review", True)
+            if item.get("pipeline_branch") not in READY_PIPELINE_BRANCHES or item.get("requires_review", True)
         ]
         raise MasterPlanError(
             f"Only {len(candidates)} compatible resolved pairings exist for target_count={target}; "
             f"unresolved references: {unresolved}"
         )
 
-    rng = random.Random(f"{manifest['campaign_id']}:master-v2-pairings")
+    rng = random.Random(f"{manifest['campaign_id']}:master-v3-pairings")
     rng.shuffle(candidates)
     uses: dict[str, dict[str, int]] = {key: {} for key in ("reference", "model", "look", "product")}
     selected: list[tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]] = []
@@ -590,10 +636,60 @@ def build_prompt(
 ) -> str:
     reference = job["source_reference"]
     look = job["look"]
+    pipeline_branch = reference["pipeline_branch"]
     reference_mode = reference["reference_mode"]
     subject_mode = reference["subject_mode"]
     format_type = reference["format_type"]
-    if subject_mode == "on-model":
+    if pipeline_branch == "graphic-composite":
+        supplied = reference.get("branch_plan", {})
+        copy = supplied.get("copy", {}) if isinstance(supplied, dict) else {}
+        modules = supplied.get("modules", []) if isinstance(supplied, dict) else []
+        lines = [
+            f"附件 1 是 {format_type} 的 Graphic Composite 参考。",
+            "由 pisr-aigc-graphic-composite 负责最终画布、比例专属布局、文字层、标注层、保护区和碰撞检测。",
+            "不要把 1:1 画布非等比拉伸成 9:16；两个比例必须分别排版。",
+            "先生成或提取干净的摄影模块，再以确定性的排版步骤加入所有文字和图形元素。",
+        ]
+        if subject_mode in {"on-model", "hybrid"}:
+            model_refs = [item for item in job["attachments"] if item["role"] == "model-card"]
+            if not model_refs:
+                raise MasterPlanError(
+                    f"Graphic-composite job {job['job_id']} needs model-card attachments for {subject_mode}"
+                )
+            model_range = attachment_range(model_refs[0]["index"], len(model_refs))
+            lines.append(
+                f"其中所有人物摄影模块统一使用{model_range}中的模特身份；具体人物数量、角度和穿搭遵循 branch_plan。"
+            )
+        if modules:
+            lines.extend(["", "摄影与设计模块："])
+            for number, module in enumerate(modules, 1):
+                if isinstance(module, dict):
+                    module_id = str(module.get("id") or module.get("module_id") or number)
+                    module_type = str(module.get("type") or module.get("module_type") or "module")
+                    description = str(module.get("description") or "").strip()
+                    lines.append(f"{number}. {module_id} / {module_type}: {description}".rstrip())
+                else:
+                    lines.append(f"{number}. {module}")
+        if copy:
+            lines.extend(["", "最终文案必须由排版层精确加入，不让图像模型自行拼写："])
+            if isinstance(copy, dict):
+                for key, value in copy.items():
+                    lines.append(f"- {key}: {value}")
+            else:
+                lines.append(f"- {copy}")
+        lines.extend(
+            [
+                "",
+                "涉及的商品素材如下；每个商品的具体模块、slot 或 callout 对应关系以 branch_plan 为准：",
+            ]
+        )
+        for number, (_, product_id) in enumerate(ordered_look_products(look), 1):
+            product = products[product_id]
+            lines.append(
+                f"{number}. {product_attachment_range(job, product_id)}：{product['name']}。"
+            )
+        lines.append("最终输出前执行文字边界、文字—主体、文字—文字、标注线—主体的碰撞检查。")
+    elif subject_mode == "on-model":
         model_refs = [item for item in job["attachments"] if item["role"] == "model-card"]
         model_range = attachment_range(model_refs[0]["index"], len(model_refs))
         if reference_mode == "vibe-reference":
@@ -668,6 +764,42 @@ def build_prompt(
     return "\n".join(lines)
 
 
+def branch_skill(reference: dict[str, Any]) -> str:
+    branch = reference["pipeline_branch"]
+    try:
+        return BRANCH_SKILLS[branch]
+    except KeyError as exc:
+        raise MasterPlanError(f"Reference {reference['id']} has unresolved pipeline_branch={branch}") from exc
+
+
+def build_branch_plan(job: dict[str, Any]) -> dict[str, Any]:
+    """Preserve specialist-owned enriched fields while providing a stable V3 shell."""
+    reference = job["source_reference"]
+    branch = reference["pipeline_branch"]
+    supplied = reference.get("branch_plan", {})
+    if supplied and not isinstance(supplied, dict):
+        raise MasterPlanError(f"Reference {reference['id']}.branch_plan must be an object")
+    base: dict[str, Any] = {
+        "branch": branch,
+        "ratio_strategies": supplied.get("ratio_strategies", {}),
+        "acceptance_rules": supplied.get("acceptance_rules", []),
+        "status": supplied.get("status", "ready"),
+    }
+    if branch == "on-model":
+        base.update({"identity_structure": supplied.get("identity_structure", "single"),
+                     "wearable_slots": supplied.get("wearable_slots", []),
+                     "generation_modules": supplied.get("generation_modules", [])})
+    elif branch == "product-focused":
+        base.update({"placements": supplied.get("placements", job["look"].get("placements", [])),
+                     "hero_product_id": job["look"].get("hero_product_id")})
+    else:
+        base.update({"modules": supplied.get("modules", []), "copy": supplied.get("copy", {}),
+                     "layout_intent": supplied.get("layout_intent", {}),
+                     "protected_zones": supplied.get("protected_zones", []),
+                     "semantic_targets": supplied.get("semantic_targets", [])})
+    return {**base, **supplied}
+
+
 def command_init(args: argparse.Namespace) -> None:
     raw_references = args.references_dir or args.scenes_dir
     if not raw_references:
@@ -691,6 +823,8 @@ def command_init(args: argparse.Namespace) -> None:
             "image": raw,
             "source_url": "",
             "subject_mode": "unclassified",
+            "pipeline_branch": "unclassified",
+            "branch_skill": "",
             "format_type": "unclassified",
             "reference_mode": "locked-composition",
             "classification_confidence": None,
@@ -707,7 +841,7 @@ def command_init(args: argparse.Namespace) -> None:
     if not references or not products:
         raise MasterPlanError("references and products must each contain images")
     manifest = {
-        "manifest_version": 2,
+        "manifest_version": 3,
         "campaign_id": stable_id(args.campaign_id or products_dir.name),
         "target_count": args.target_count,
         "models": [
@@ -749,6 +883,8 @@ def command_plan(args: argparse.Namespace) -> None:
         job = {
             "job_id": f"{stable_id(manifest['campaign_id'])}-{index:03d}-source-original",
             "artifact_count": 1,
+            "pipeline_branch": reference["pipeline_branch"],
+            "branch_skill": branch_skill(reference),
             "subject_mode": reference["subject_mode"],
             "format_type": reference["format_type"],
             "reference_mode": reference["reference_mode"],
@@ -759,6 +895,7 @@ def command_plan(args: argparse.Namespace) -> None:
             "look": look,
             "attachments": build_attachments(reference, model, look, products),
         }
+        job["branch_plan"] = build_branch_plan(job)
         job["prompt"] = build_prompt(manifest, job, products)
         jobs.append(job)
     fingerprint = hashlib.sha256(
@@ -767,12 +904,12 @@ def command_plan(args: argparse.Namespace) -> None:
     unresolved = [
         item["id"]
         for item in manifest["source_references"]
-        if item["subject_mode"] not in READY_SUBJECT_MODES or item.get("requires_review", True)
+        if item.get("pipeline_branch") not in READY_PIPELINE_BRANCHES or item.get("requires_review", True)
     ]
     plan = {
         "planner": "pisr-aigc-master",
         "planner_version": PLANNER_VERSION,
-        "manifest_version": 2,
+        "manifest_version": 3,
         "campaign_id": manifest["campaign_id"],
         "manifest_fingerprint": fingerprint,
         "pairing_count": len(jobs),
@@ -781,7 +918,7 @@ def command_plan(args: argparse.Namespace) -> None:
         "jobs": jobs,
     }
     current_assets = {
-        "manifest_version": 2,
+        "manifest_version": 3,
         "campaign_id": manifest["campaign_id"],
         "models": manifest.get("models", []),
         "source_references": manifest["source_references"],
@@ -816,10 +953,10 @@ def command_plan(args: argparse.Namespace) -> None:
 
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(
-        description="PISR Master V2 unified-reference creative planner"
+        description="PISR Master V3 branch-routing creative planner"
     )
     commands = result.add_subparsers(dest="command", required=True)
-    init = commands.add_parser("init", help="create a Master V2 unified-reference manifest")
+    init = commands.add_parser("init", help="create a Master V3 unified-reference manifest")
     init.add_argument("--references-dir")
     init.add_argument("--scenes-dir", help="deprecated alias for --references-dir")
     init.add_argument("--models-dir")
@@ -828,7 +965,7 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("--campaign-id", default="")
     init.add_argument("--target-count", type=int, default=48)
     init.set_defaults(func=command_init)
-    plan = commands.add_parser("plan", help="validate curated V2 looks and build jobs")
+    plan = commands.add_parser("plan", help="validate curated V3 looks and build routed jobs")
     plan.add_argument("--manifest", required=True)
     plan.add_argument("--output-dir", required=True)
     plan.set_defaults(func=command_plan)

@@ -1,135 +1,118 @@
 ---
 name: pisr-aigc-master
-description: "PISR AIGC Master V2: ingest unified Source References, visually classify each reference as on-model, product-only flat lay, tabletop, packshot, collage, or unresolved hybrid, then normalize assets, curate products and looks, build type-specific replacement plans, and route image generation to pisr-aigc-imagen by default unless the user explicitly selects pisr-aigc-lovart. Use when Codex must plan PISR fashion transformations from mixed person-containing and product-only references without requiring users to separate Source Scenes from Source Formats."
+description: "PISR AIGC Master V3: orchestrate mixed Source References by classifying and routing every reference to one of three specialist branches—pisr-aigc-on-model, pisr-aigc-product-focused, or pisr-aigc-graphic-composite—then maintain batch-level product strategy, unified planning, backend selection, and delivery handoffs. Use for PISR fashion-image batches containing worn scenes, product-only imagery, graphic-design composites, or any mixture of them."
 ---
 
-# PISR AIGC Master V2
+# PISR AIGC Master V3
 
-Own the creative-planning and routing layer for PISR source-led fashion images:
+Own the orchestration layer for PISR source-led fashion images:
 
-`unified Source References -> per-reference classification -> curated plan -> Imagen by default`
+`unified references -> classification -> branch routing -> unified plan -> executor -> delivery`
 
-Users may mix on-model scenes, flat lays, tabletop images, packshots, and other
-format references in one `Source References` folder. Keep that input experience
-simple, but store an explicit internal classification for every reference.
+Keep one Source References folder and one task folder. Classify and route each
+reference independently; a batch may use all three branches.
 
-## Generation-backend choice
+## Three specialist branches
 
-For a new invocation that includes image generation, do not ask the user to
-choose a backend. Apply this routing order:
+| `pipeline_branch` | Specialist Skill | Route when |
+|---|---|---|
+| `on-model` | `pisr-aigc-on-model` | The primary contract is replacing people and worn garments in a photographic scene. |
+| `product-focused` | `pisr-aigc-product-focused` | The primary contract is replacing product instances without people: flat lay, tabletop, packshot, ghost mannequin, hanging product, or product collage. |
+| `graphic-composite` | `pisr-aigc-graphic-composite` | Graphic structure is material to the ad: panels, multiple views, mixed photo/product modules, inset details, typography, annotations, arrows, or decorative copy. |
 
-1. If the user explicitly requests **Lovart**, hand off to
-   `pisr-aigc-lovart`.
-2. If the user explicitly requests **Imagen**, ChatGPT native Image, or does
-   not specify a backend, hand off to `pisr-aigc-imagen`.
+Graphic Composite takes precedence whenever removing its graphic layer would
+materially change the reference's hierarchy or meaning, even when the image
+also contains models or products. It may delegate photographic modules to the
+other two branches.
 
-Treat Imagen as the default, not as an irreversible constraint. An explicit
-user choice always overrides the default. Planning-only requests do not execute
-a backend. When resuming an existing generation task, retain its recorded
-backend, including Lovart, unless the user asks to switch. Do not infer Lovart
-from credentials, an open Lovart canvas, or an unrelated prior task.
+## Master responsibility boundary
 
-## Responsibility boundary
+Master owns:
 
-- This skill owns reference classification, source lineage, model/product
-  metadata, filename-derived sales tiers, product-set and outfit curation,
-  hero selection, compatibility,
-  placement mapping, replacement semantics, task-folder creation, planning
-  metadata, and backend routing.
-- `pisr-aigc-lovart` owns Lovart execution, uploads, threads, concurrency,
-  retries, downloads, and Lovart quality controls.
-- `pisr-aigc-imagen` owns native Image reference boards, the five-reference
-  limit, generation/editing, paired ratios, fallback, and native delivery.
-- `pisr-aigc-ratio-adjustment` owns Lovart Canvas Expand and separately
-  requested local ratio conversions.
-- `pisr-aigc-naming` owns product-derived final filenames.
-- `pisr-aigc-grain` owns the terminal grain pass.
+- reference classification, evidence, confidence, and branch routing;
+- source lineage and authoritative model/product metadata;
+- batch-level sales-tier strategy, product frequency, reuse, diversity, hero
+  allocation, and compatibility;
+- task-folder creation, unified plan schema, backend selection, and delivery
+  orchestration;
+- final count, ratio, pairing, Naming, and optional Grain handoff.
 
-## Task-folder ownership
+Specialist branches own scene-specific analysis, prompts, module plans, and
+acceptance rules. They must not rebalance the batch, change official product
+assignments, create another task folder, or select a backend.
 
-For a new run, create exactly one task folder:
+Executors retain their existing ownership:
 
-`/Users/tianyuli/Codex Projects/AIGC/YYYY-MM-DD-<Title-Kebab-Case>/`
+- `pisr-aigc-imagen`: default native Image execution;
+- `pisr-aigc-lovart`: execution only when explicitly selected or resumed;
+- `pisr-aigc-ratio-adjustment`: separately requested ratio conversion/Expand;
+- `pisr-aigc-naming`: product-derived final filenames;
+- `pisr-aigc-grain`: terminal GrainLab pass when requested.
 
-Keep resumable state in `run/` and all user-facing image deliverables flat in
-`results/`. Never create ratio subfolders. Reuse the original task folder and
-date when resuming; downstream skills must not create another total folder.
+## Backend choice
 
-Read [sourcing.md](references/sourcing.md) whenever references must be found or
-qualified. Read [styling-and-matching.md](references/styling-and-matching.md)
-before curating looks/product sets or pairings. Read
-[source-replacement.md](references/source-replacement.md) before writing
-prompts. Read [plan-schema.md](references/plan-schema.md) when creating or
-validating V2 manifests and handoffs.
+Use Imagen by default. Use Lovart only when explicitly requested. Retain a
+resumed task's recorded backend unless the user requests a switch. Master must
+not call a generic image generator directly.
 
-## Conditional inputs
+## Classification and routing
 
-Require `products` and one or more unified `source_references`. Require `models`
-only for references classified as `on-model`.
+Classify every Source Reference on four axes:
 
-```text
-on-model     = Source Reference + Model Card + Products
-product-only = Source Reference + Products
-```
+1. `pipeline_branch`: `on-model`, `product-focused`, `graphic-composite`, or
+   unresolved `unclassified`;
+2. `subject_mode`: `on-model`, `product-only`, `hybrid`, or `unclassified`;
+3. `format_type`: `worn-editorial`, `flat-lay`, `tabletop`, `packshot`,
+   `ghost-mannequin`, `hanging-product`, `product-collage`,
+   `graphic-design-composite`, or a concise custom value;
+4. `reference_mode`: `locked-composition` or `vibe-reference`.
 
-Do not ask users to split Source Scenes and Source Formats. A batch may contain
-both modes. The mode belongs to each reference and each job, not the campaign.
+Record confidence, evidence, and `requires_review`. A resolved branch must be
+consistent with the visual contract:
 
-## Reference classification
+- `on-model` requires `subject_mode = on-model`;
+- `product-focused` requires `subject_mode = product-only`;
+- `graphic-composite` may use on-model, product-only, or hybrid modules.
 
-Classify every source reference on three independent axes:
-
-1. `subject_mode`: `on-model`, `product-only`, or unresolved `hybrid`.
-2. `format_type`: `worn-editorial`, `flat-lay`, `tabletop`, `packshot`,
-   `product-collage`, `ghost-mannequin`, or a concise explicit custom value.
-3. `reference_mode`: `locked-composition` or `vibe-reference`.
-
-Record `classification_confidence`, evidence, and `requires_review`. User
-overrides are authoritative. Automatically route a high-confidence
-`on-model` or `product-only` reference. Do not execute `hybrid`,
-`unclassified`, or low-confidence references until resolved; skip and report
-them rather than blocking unrelated ready references when batch semantics allow.
+Do not route low-confidence or unresolved references. Skip them while unrelated
+ready jobs continue.
 
 ## Workflow
 
-1. Resolve planning-only versus generation. For a new generation task, route
-   to Imagen without asking unless the user explicitly selected Lovart.
-2. Reuse or create the dated task folder.
-3. Inventory models, products, and the single Source References folder.
-4. Deduplicate and group model/product views without mixing identities,
-   revisions, or colorways. Parse any leading product-name `高` / `中` / `低`
-   marker before cleaning the official name; preserve it as structured sales
-   metadata rather than passing it to Naming.
-5. Visually classify every source reference and store the three classification
-   axes, confidence, evidence, and review status.
-6. Describe models only when on-model references require identity transfer.
-7. Describe each reference's replaceable subjects, count, crop, camera,
-   perspective, occlusions, background, light, shadow, texture, and layout.
-8. Record every product's official name, category, views, URL, fidelity notes,
-   colorway, construction details, `sales_tier`, and `sales_weight`.
-9. Curate an on-model outfit or product-only product set. Apply sales tier as a
-   soft selection and visibility preference: high may recur more and is
-   preferred as a clearly readable hero, medium is baseline, and low appears
-   less often. Choose a hero, test silhouette/material/color hierarchy, and
-   reject combinations that require redesigning supplied products.
-10. For on-model jobs, map one product per wearable slot and match a model.
-    For product-only jobs, create explicit `placements` mapping every visible
-    source instance to one product and layer position; the same category may
-    appear more than once.
-11. Apply hard compatibility IDs and soft tags, then build balanced unique
-    reference/model/look pairings with sales-aware reuse. Product-only pairings
-    have no model. Never let sales tier override physical compatibility,
-    category/placement coverage, product fidelity, or batch-level diversity.
-12. Compile deterministic attachments: source reference, optional model views,
-    then product views grouped by slot and product ID.
-13. Write the type-specific replacement prompt. Never use the on-model contract
-    for a product-only reference or vice versa.
-14. Validate attachment accuracy, replacement-target count, placement coverage,
-    official metadata, creative fit, and unresolved classifications.
-15. Write `run/plan.json`, `run/current-assets.json`, and `run/prompts.jsonl`.
-16. Hand the unchanged creative plan to `pisr-aigc-imagen` by default, or to
-    `pisr-aigc-lovart` only when the user explicitly selected Lovart. Master
-    must not call a generic generation tool directly.
+1. Resolve planning-only versus generation and backend.
+2. Create or resume exactly one dated task folder under
+   `/Users/tianyuli/Codex Projects/AIGC/`.
+3. Inventory unified references, products, and conditional model cards.
+4. Parse leading `高` / `中` / `低` product markers into structured sales
+   metadata; keep official names clean.
+5. Visually classify every reference and set `pipeline_branch` plus the three
+   existing classification axes.
+6. Curate the whole batch: product frequency, hero visibility, reuse,
+   compatibility, model assignment, outfit/product sets, and diversity.
+7. Build one approved pairing for each job and preserve complete `look.items`.
+8. Dispatch each pairing to its `branch_skill`:
+   - `pisr-aigc-on-model`;
+   - `pisr-aigc-product-focused`;
+   - `pisr-aigc-graphic-composite`.
+9. Merge the branch handoff without changing the approved pairing. Record
+   `pipeline_branch`, `branch_skill`, branch plan, acceptance rules, and prompt.
+10. Write `run/plan.json`, `run/current-assets.json`, and `run/prompts.jsonl`.
+11. Route the unified plan to Imagen or Lovart.
+12. Validate final ratios/counts, then invoke Naming and optional Grain.
+
+Read [routing.md](references/routing.md) for ambiguous examples,
+[styling-and-matching.md](references/styling-and-matching.md) before curation,
+[source-replacement.md](references/source-replacement.md) before branch prompt
+handoff, and [plan-schema.md](references/plan-schema.md) when writing V3 files.
+
+## Task-folder ownership
+
+Create exactly one task folder:
+
+`/Users/tianyuli/Codex Projects/AIGC/YYYY-MM-DD-<Title-Kebab-Case>/`
+
+Keep user-facing assets flat in `results/` and resumable state in `run/`.
+Branches and executors reuse it and never create a second total task folder.
 
 ## Planning commands
 
@@ -140,40 +123,33 @@ python3 "$MASTER" init \
   --references-dir "/absolute/input/Source References" \
   --products-dir "/absolute/input/Source Products" \
   --models-dir "/absolute/input/Source Models" \
-  --output /absolute/master-v2-manifest.json \
+  --output /absolute/master-v3-manifest.json \
   --target-count 12
 
-# Models are optional when every resolved reference is product-only.
-# Visually enrich classifications, metadata, looks, and placements first.
-
+# Visually enrich classifications, looks, and branch plans before planning.
 python3 "$MASTER" plan \
-  --manifest /absolute/master-v2-manifest.json \
+  --manifest /absolute/master-v3-manifest.json \
   --output-dir "/Users/tianyuli/Codex Projects/AIGC/YYYY-MM-DD-<Task>/run"
 ```
 
-`--scenes-dir` remains a deprecated alias for `--references-dir` to ease local
-transition, but all new manifests use `source_references`.
+`--scenes-dir` remains a deprecated alias for `--references-dir`.
 
 ## Acceptance
 
-- Every reference has a resolved, evidence-backed classification before its job
-  executes.
-- On-model jobs contain one identity and model attachments; product-only jobs
-  contain no model attachment.
-- Flat-lay/product-only jobs map every visible replaceable product instance to
-  exactly one authoritative product through `placements`.
-- No product-only prompt invents a person, body, hand, hanger, or mannequin
-  unless explicitly preserved by the approved reference contract.
-- Every on-model wearable slot maps one-to-one to an authoritative product.
-- Every pairing passes hard constraints and retains complete `look.items` for
-  Naming.
-- Product-name sales markers are stored as structured metadata, removed from
-  official names, and influence selection frequency and hero visibility without
-  becoming a hard placement rule.
-- `current-assets.json` preserves official product names and reference
-  classifications.
-- Every new generation task has a resolved backend before execution: Imagen by
-  default, or Lovart when explicitly requested. Resumed tasks retain their
-  recorded backend unless the user requests a switch.
-- Prompts contain creative replacement semantics but not executor-specific
-  credentials, concurrency, retries, output resolution, ratio, or naming rules.
+- Every ready reference has evidence-backed `pipeline_branch` and
+  `branch_skill` routing.
+- On-model jobs contain model identity and complete wearable-slot mapping.
+- Product-focused jobs contain exact placement coverage and no unapproved
+  person.
+- Graphic-composite jobs contain modules, ratio-specific layout intent,
+  protected zones, collision QA, and no non-uniform scaling.
+- Master retains batch-level sales strategy and complete official metadata.
+- Branches do not select backends or create task folders.
+- Every final job remains traceable from reference through branch and executor
+  to Naming.
+
+## V2 recovery
+
+The final pre-V3 code is preserved in Git as tag `v2.2.0` and branch
+`archive/master-v2`. To inspect or restore it, use `git switch
+archive/master-v2` or create a new branch from `v2.2.0`.

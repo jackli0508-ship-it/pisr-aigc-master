@@ -57,6 +57,8 @@ class SalesPriorityTests(unittest.TestCase):
         reference = {
             "id": "reference-a",
             "subject_mode": "product-only",
+            "pipeline_branch": "product-focused",
+            "branch_skill": "pisr-aigc-product-focused",
             "requires_review": False,
             "compatible_model_ids": [],
             "tags": [],

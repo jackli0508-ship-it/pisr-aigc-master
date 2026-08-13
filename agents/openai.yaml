@@ -1,4 +1,4 @@
 interface:
-  display_name: "PISR AIGC Master V2"
-  short_description: "Plan sales-aware PISR reference transformations"
-  default_prompt: "Use $pisr-aigc-master to classify my Source References, apply product sales tiers during look planning, and route approved on-model or product-only image jobs to Imagen by default unless I explicitly request Lovart."
+  display_name: "PISR AIGC Master V3"
+  short_description: "Route PISR references across three specialist branches"
+  default_prompt: "Use $pisr-aigc-master to plan and route this PISR AIGC batch."
