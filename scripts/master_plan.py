@@ -1139,6 +1139,10 @@ def command_plan(args: argparse.Namespace) -> None:
         "manifest_fingerprint": fingerprint,
         "pairing_count": len(jobs),
         "target_count": len(jobs),
+        "timing": {
+            "schema_version": 1,
+            "path": str((Path(args.output_dir).expanduser().resolve() / "timings.json")),
+        },
         "combination_diversity": diversity_summary,
         "unresolved_reference_ids": unresolved,
         "jobs": jobs,

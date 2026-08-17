@@ -3,6 +3,20 @@
 Use UTF-8 JSON and absolute local image paths. V3 adds branch routing while
 retaining V2 fields required by existing executors.
 
+Every generation plan also records the shared timing file:
+
+```json
+{
+  "timing": {
+    "schema_version": 1,
+    "path": "/absolute/task/run/timings.json"
+  }
+}
+```
+
+Master initializes it before planning; stage owners append events without
+resetting the file. See [timing-schema.md](timing-schema.md).
+
 ## Reference classification
 
 ```json

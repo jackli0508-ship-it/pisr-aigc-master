@@ -38,6 +38,9 @@ Master owns:
   diversity, justified repeat exceptions, hero allocation, and compatibility;
 - task-folder creation, unified plan schema, backend selection, and delivery
   orchestration;
+- one shared `run/timings.json` contract for stage, job, ratio, retry, and
+  downstream-handoff timing; Master initializes and finalizes the run clock,
+  while each owner records only its own stages;
 - final count, ratio, pairing, Naming, and optional Grain handoff.
 
 Specialist branches own scene-specific analysis, prompts, module plans, and
@@ -84,7 +87,10 @@ ready jobs continue.
 
 1. Resolve planning-only versus generation and backend.
 2. Create or resume exactly one dated task folder under
-   `/Users/tianyuli/Codex Projects/AIGC/`.
+   `/Users/tianyuli/Codex Projects/AIGC/`. Initialize or resume
+   `run/timings.json` before inventory and keep one run clock across Master,
+   branch planning, Imagen, Naming, and optional Grain. Do not reset completed
+   timing events when resuming.
 3. Inventory unified references, products, and conditional model cards. For
    every product, prefer a validated Source Products Collector package:
    `product-views.json` plus `_derived/product-board-standard-v1.jpg`. Record
@@ -114,8 +120,12 @@ ready jobs continue.
 9. Merge the branch handoff without changing the approved pairing. Record
    `pipeline_branch`, `branch_skill`, branch plan, acceptance rules, and prompt.
 10. Write `run/plan.json`, `run/current-assets.json`, and `run/prompts.jsonl`.
+    Record Master classification, curation, branch-handoff, and plan-write
+    durations with the shared timing recorder.
 11. Route the unified plan to Imagen or Lovart.
-12. Validate final ratios/counts, then invoke Naming and optional Grain.
+12. Validate final ratios/counts, then invoke Naming and optional Grain. Wrap
+    each downstream handoff in a timing event rather than modifying that
+    downstream skill solely for measurement.
 
 When a legacy product folder has no valid package, keep the existing raw-view
 compatibility path for that run and record `product_package_status = legacy-fallback`.
@@ -125,7 +135,8 @@ Do not pretend the folder was preprocessed. Prefer sending it through
 Read [routing.md](references/routing.md) for ambiguous examples,
 [styling-and-matching.md](references/styling-and-matching.md) before curation,
 [source-replacement.md](references/source-replacement.md) before branch prompt
-handoff, and [plan-schema.md](references/plan-schema.md) when writing V3 files.
+handoff, [plan-schema.md](references/plan-schema.md) when writing V3 files, and
+[timing-schema.md](references/timing-schema.md) before a generation run.
 
 ## Task-folder ownership
 
@@ -176,6 +187,9 @@ python3 "$MASTER" plan \
 - Branches do not select backends or create task folders.
 - Every final job remains traceable from reference through branch and executor
   to Naming.
+- Every generation run retains one resumable `run/timings.json`; stage totals,
+  per-job events, retries, and wall-clock duration remain measurable without
+  changing creative or quality gates.
 
 ## V2 recovery
 
