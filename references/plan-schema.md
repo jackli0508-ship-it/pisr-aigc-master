@@ -36,6 +36,9 @@ Allowed ready branches are `on-model`, `product-focused`, and
   "source_reference": {},
   "model": null,
   "look": {},
+  "combination_signature": "top:product-a|bottom:product-b",
+  "combination_repeat_index": 1,
+  "combination_repeat_reason": null,
   "attachments": [],
   "branch_plan": {
     "modules": [],
@@ -51,6 +54,14 @@ Allowed ready branches are `on-model`, `product-focused`, and
 
 `branch_plan` is specialist-owned. Master owns its approved model/product IDs
 and may validate but not silently revise them.
+
+`combination_signature` is Master-owned. When both top and bottom exist, they
+define the core signature; shoes, accessories, model, reference, and overlay do
+not make that pairing unique. For other look shapes, use the available primary
+garment slots or the complete visible product set. A repeat index above `1`
+must carry a concise reason. The planner also writes a batch-level
+`combination_diversity` summary; this is a soft audit and does not invalidate a
+credible constraint-driven repeat.
 
 ## Product package lineage
 

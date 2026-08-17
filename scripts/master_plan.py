@@ -38,6 +38,7 @@ BRANCH_SKILLS = {
 PLANNER_VERSION = 3
 SALES_TIER_WEIGHTS = {"high": 3, "medium": 2, "low": 1, "unranked": 0}
 SALES_REUSE_FACTORS = {"high": 0.5, "medium": 1.0, "low": 1.5, "unranked": 1.0}
+COMBINATION_REUSE_PENALTY = 8
 SALES_TIER_PREFIX = re.compile(
     r"^\s*(?:【\s*([高中低])\s*】|\[\s*([高中低])\s*\]|"
     r"\(\s*([高中低])\s*\)|（\s*([高中低])\s*）|"
@@ -376,6 +377,30 @@ def ordered_look_products(look: dict[str, Any]) -> list[tuple[str, str]]:
     return result
 
 
+def outfit_combination_signature(look: dict[str, Any]) -> str:
+    """Return the batch-level core outfit/product-set signature for a look."""
+    grouped: dict[str, list[str]] = {slot: [] for slot in PRODUCT_SLOTS}
+    for slot, product_id in ordered_look_products(look):
+        grouped[slot].append(product_id)
+
+    # A repeated top+bottom base remains a repeat even when outerwear, shoes,
+    # accessories, the model, or the reference changes.
+    if grouped["top"] and grouped["bottom"]:
+        signature_slots = ("top", "bottom")
+    else:
+        signature_slots = tuple(
+            slot for slot in ("outerwear", "top", "bottom", "other") if grouped[slot]
+        )
+    if not signature_slots:
+        signature_slots = tuple(slot for slot in PRODUCT_SLOTS if grouped[slot])
+
+    return "|".join(
+        f"{slot}:{product_id}"
+        for slot in signature_slots
+        for product_id in sorted(grouped[slot])
+    )
+
+
 def validate_placements(look: dict[str, Any], product_ids: set[str]) -> None:
     placements = look.get("placements", [])
     if not isinstance(placements, list):
@@ -690,7 +715,9 @@ def choose_pairings(
 
     rng = random.Random(f"{manifest['campaign_id']}:master-v3-pairings")
     rng.shuffle(candidates)
-    uses: dict[str, dict[str, int]] = {key: {} for key in ("reference", "model", "look", "product")}
+    uses: dict[str, dict[str, int]] = {
+        key: {} for key in ("reference", "model", "look", "product", "combination")
+    }
     selected: list[tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]] = []
     remaining = list(candidates)
     while len(selected) < target:
@@ -705,6 +732,8 @@ def choose_pairings(
                 4 * uses["reference"].get(reference["id"], 0)
                 + (4 * uses["model"].get(model["id"], 0) if model else 0)
                 + 2 * uses["look"].get(look["id"], 0)
+                + COMBINATION_REUSE_PENALTY
+                * uses["combination"].get(outfit_combination_signature(look), 0)
                 + product_reuse
             )
             sales_priority = look_sales_priority(look, products)
@@ -720,9 +749,58 @@ def choose_pairings(
         if model:
             uses["model"][model["id"]] = uses["model"].get(model["id"], 0) + 1
         uses["look"][look["id"]] = uses["look"].get(look["id"], 0) + 1
+        signature = outfit_combination_signature(look)
+        uses["combination"][signature] = uses["combination"].get(signature, 0) + 1
         for _, product_id in ordered_look_products(look):
             uses["product"][product_id] = uses["product"].get(product_id, 0) + 1
     return selected
+
+
+def combination_diversity_records(
+    manifest: dict[str, Any],
+    selected: list[tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    seen: Counter[str] = Counter()
+    records: list[dict[str, Any]] = []
+    explicit = bool(manifest.get("pairings"))
+    for _, _, look in selected:
+        signature = outfit_combination_signature(look)
+        seen[signature] += 1
+        repeat_index = seen[signature]
+        reason: str | None = None
+        if repeat_index > 1:
+            supplied = str(look.get("combination_repeat_reason") or "").strip()
+            if supplied:
+                reason = supplied
+            elif explicit:
+                reason = "Explicit pairing retained; review batch-level repeat rationale."
+            else:
+                reason = (
+                    "Soft fallback after compatibility, product fidelity, sales priority, "
+                    "and available unique combinations were scored."
+                )
+        records.append(
+            {
+                "combination_signature": signature,
+                "combination_repeat_index": repeat_index,
+                "combination_repeat_reason": reason,
+            }
+        )
+
+    repeated = [
+        {"combination_signature": signature, "job_count": count}
+        for signature, count in sorted(seen.items())
+        if count > 1
+    ]
+    summary = {
+        "policy": "prefer-unique-core-combinations",
+        "total_jobs": len(records),
+        "unique_combinations": len(seen),
+        "duplicate_job_count": sum(item["job_count"] - 1 for item in repeated),
+        "repeated_combinations": repeated,
+        "soft_guidance": "Prefer zero repeats; normally allow only one or two when constraints require.",
+    }
+    return records, summary
 
 
 def attachment_range(start: int, count: int) -> str:
@@ -1021,8 +1099,11 @@ def command_plan(args: argparse.Namespace) -> None:
     validate_manifest(manifest, manifest_path)
     products = {item["id"]: item for item in manifest["products"]}
     selected = choose_pairings(manifest)
+    diversity_records, diversity_summary = combination_diversity_records(manifest, selected)
     jobs: list[dict[str, Any]] = []
-    for index, (reference, model, look) in enumerate(selected, 1):
+    for index, ((reference, model, look), diversity) in enumerate(
+        zip(selected, diversity_records), 1
+    ):
         job = {
             "job_id": f"{stable_id(manifest['campaign_id'])}-{index:03d}-source-original",
             "artifact_count": 1,
@@ -1036,6 +1117,7 @@ def command_plan(args: argparse.Namespace) -> None:
             "scene": reference,
             "model": model,
             "look": look,
+            **diversity,
             "attachments": build_attachments(reference, model, look, products),
         }
         job["branch_plan"] = build_branch_plan(job)
@@ -1057,6 +1139,7 @@ def command_plan(args: argparse.Namespace) -> None:
         "manifest_fingerprint": fingerprint,
         "pairing_count": len(jobs),
         "target_count": len(jobs),
+        "combination_diversity": diversity_summary,
         "unresolved_reference_ids": unresolved,
         "jobs": jobs,
     }

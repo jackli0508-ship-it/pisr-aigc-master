@@ -34,8 +34,8 @@ Master owns:
 - validation and propagation of Source Products Collector package lineage;
   Master consumes semantic view roles and the prebuilt standard Product Board
   without reclassifying front/back or rebuilding the ordinary board;
-- batch-level sales-tier strategy, product frequency, reuse, diversity, hero
-  allocation, and compatibility;
+- batch-level sales-tier strategy, product frequency, reuse, outfit-combination
+  diversity, justified repeat exceptions, hero allocation, and compatibility;
 - task-folder creation, unified plan schema, backend selection, and delivery
   orchestration;
 - final count, ratio, pairing, Naming, and optional Grain handoff.
@@ -96,8 +96,17 @@ ready jobs continue.
 5. Visually classify every reference and set `pipeline_branch` plus the three
    existing classification axes.
 6. Curate the whole batch: product frequency, hero visibility, reuse,
-   compatibility, model assignment, outfit/product sets, and diversity.
-7. Build one approved pairing for each job and preserve complete `look.items`.
+   compatibility, model assignment, outfit/product sets, and diversity. Build
+   a core-combination ledger and prefer an unused compatible combination for
+   each new job. Product reuse is allowed, but do not repeatedly lock the same
+   top and bottom together when either can be re-paired credibly. Shoes- or
+   accessory-only changes do not make a repeated core outfit unique. Treat
+   this as a strong default, not an absolute ban: when compatible inventory,
+   scene fit, product fidelity, or commercial priority makes full uniqueness
+   unreasonable, allow a small minority of repeats—normally one or two in a
+   batch—and record the reason instead of forcing a weak look.
+7. Build one approved pairing for each job and preserve complete `look.items`,
+   its core `combination_signature`, repeat index, and any repeat reason.
 8. Dispatch each pairing to its `branch_skill`:
    - `pisr-aigc-on-model`;
    - `pisr-aigc-product-focused`;
@@ -157,6 +166,10 @@ python3 "$MASTER" plan \
 - Graphic-composite jobs contain modules, ratio-specific layout intent,
   protected zones, collision QA, and no non-uniform scaling.
 - Master retains batch-level sales strategy and complete official metadata.
+- Most jobs use a unique core outfit/product-set combination. Reusing only
+  shoes or accessories does not satisfy combination diversity. Any repeated
+  core combination remains a minority, has a recorded constraint-based reason,
+  and is preferable to an incompatible or product-altering forced alternative.
 - Every packaged product retains `product-views.json`, standard-board, and
   semantic-view lineage; downstream branches and executors can distinguish a
   reusable package from a recorded legacy fallback.

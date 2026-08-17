@@ -95,6 +95,117 @@ class SalesPriorityTests(unittest.TestCase):
         selected = MASTER.choose_pairings(manifest)
         self.assertEqual(selected[0][2]["id"], "high-look")
 
+    def test_core_signature_ignores_shoes_and_accessories(self) -> None:
+        first = {
+            "items": {
+                "top": "top-a",
+                "bottom": "bottom-a",
+                "shoes": "shoes-a",
+                "accessory": "bag-a",
+            }
+        }
+        second = {
+            "items": {
+                "top": "top-a",
+                "bottom": "bottom-a",
+                "shoes": "shoes-b",
+                "accessory": "bag-b",
+            }
+        }
+        self.assertEqual(
+            MASTER.outfit_combination_signature(first),
+            MASTER.outfit_combination_signature(second),
+        )
+
+    def test_automatic_pairing_prefers_a_new_core_combination(self) -> None:
+        references = []
+        for suffix in ("a", "b"):
+            references.append(
+                {
+                    "id": f"reference-{suffix}",
+                    "subject_mode": "on-model",
+                    "pipeline_branch": "on-model",
+                    "branch_skill": "pisr-aigc-on-model",
+                    "requires_review": False,
+                    "compatible_model_ids": [],
+                    "tags": [],
+                }
+            )
+        model = {"id": "model-a", "tags": []}
+        products = [
+            {"id": "top-a", "sales_tier": "medium"},
+            {"id": "bottom-a", "sales_tier": "medium"},
+            {"id": "bottom-b", "sales_tier": "medium"},
+            {"id": "bag-a", "sales_tier": "medium"},
+            {"id": "bag-b", "sales_tier": "medium"},
+        ]
+        common = {
+            "hero_product_id": "top-a",
+            "placements": [],
+            "compatible_model_ids": [],
+            "compatible_reference_ids": [],
+            "tags": [],
+        }
+        looks = [
+            {
+                **common,
+                "id": "look-a",
+                "items": {
+                    "top": "top-a",
+                    "bottom": "bottom-a",
+                    "accessory": "bag-a",
+                },
+            },
+            {
+                **common,
+                "id": "look-a-accessory-change",
+                "items": {
+                    "top": "top-a",
+                    "bottom": "bottom-a",
+                    "accessory": "bag-b",
+                },
+            },
+            {
+                **common,
+                "id": "look-b",
+                "items": {
+                    "top": "top-a",
+                    "bottom": "bottom-b",
+                    "accessory": "bag-a",
+                },
+            },
+        ]
+        manifest = {
+            "campaign_id": "combination-diversity-test",
+            "target_count": 2,
+            "source_references": references,
+            "models": [model],
+            "products": products,
+            "looks": looks,
+            "pairings": [],
+        }
+        selected = MASTER.choose_pairings(manifest)
+        signatures = {
+            MASTER.outfit_combination_signature(look) for _, _, look in selected
+        }
+        self.assertEqual(len(signatures), 2)
+
+    def test_repeat_remains_a_soft_fallback_with_a_recorded_reason(self) -> None:
+        look = {
+            "id": "only-compatible-look",
+            "items": {"top": "top-a", "bottom": "bottom-a"},
+        }
+        selected = [
+            ({"id": "reference-a"}, {"id": "model-a"}, look),
+            ({"id": "reference-b"}, {"id": "model-a"}, look),
+        ]
+        records, summary = MASTER.combination_diversity_records(
+            {"pairings": []}, selected
+        )
+        self.assertEqual(summary["duplicate_job_count"], 1)
+        self.assertEqual(records[1]["combination_repeat_index"], 2)
+        self.assertIsNotNone(records[1]["combination_repeat_reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

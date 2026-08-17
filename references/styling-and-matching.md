@@ -7,7 +7,8 @@
 3. Model fit
 4. Source Reference fit
 5. Matching constraints
-6. Failure conditions
+6. Batch combination diversity
+7. Failure conditions
 
 ## 1. Look hierarchy
 
@@ -81,7 +82,29 @@ low-tier products. Never invent new looks or reference variants merely to
 satisfy a count, and do not let high-tier repetition collapse the batch into
 near-identical looks.
 
-## 6. Failure conditions
+## 6. Batch combination diversity
+
+Maintain a batch-level ledger of core combinations. For a normal worn look,
+the core signature is the top-and-bottom product pair when both exist. Changing
+only shoes, accessories, model, pose, reference, or graphic overlay does not
+create a new core outfit. When a look does not contain both a top and a bottom,
+build the signature from its available primary garment or product slots; for a
+product-only set, include the full visible product set.
+
+Prefer an unused compatible signature before repeating one. Individual hero
+products may recur, especially high-tier products, but rotate the other primary
+garment whenever the scene and inventory allow it. Do not repeatedly bind one
+top to the same bottom merely because that pairing already worked.
+
+This is a soft diversity rule, not a zero-repeat quota. Permit a small minority
+of repeated signatures—normally one or two jobs in a batch—when the requested
+count exceeds credible unique combinations or when scene compatibility,
+product fidelity, hero visibility, or sales priority makes the alternatives
+materially worse. Record a concise `combination_repeat_reason`. Never invent a
+product, alter its construction, violate a hard compatibility constraint, or
+approve a visibly weaker outfit solely to avoid repetition.
+
+## 7. Failure conditions
 
 Reject or revise a look when:
 
@@ -91,4 +114,7 @@ Reject or revise a look when:
 - the source pose hides the hero product or makes the replacement implausible;
 - an assigned product is completely outside the source crop;
 - the look does not fit the Source Reference's physical or social context;
+- the batch repeatedly uses the same top-and-bottom signature without a
+  constraint-based reason, including apparent variation created only by shoes
+  or accessories;
 - success would require redesigning a supplied product.
