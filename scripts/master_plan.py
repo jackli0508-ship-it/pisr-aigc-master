@@ -87,16 +87,33 @@ def parse_sales_tier(value: str) -> tuple[str, str]:
     return clean_name, SALES_TIER_FROM_CHINESE[marker]
 
 
-def product_record(name: str, images: list[str], category: str) -> dict[str, Any]:
+def product_record(
+    name: str,
+    images: list[str],
+    category: str,
+    product_package: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     clean_name, sales_tier = parse_sales_tier(name)
-    return {
+    record = {
         "id": stable_id(clean_name),
         "name": clean_name,
         "images": images,
         "category": category,
         "sales_tier": sales_tier,
         "sales_weight": SALES_TIER_WEIGHTS[sales_tier],
+        "product_package_status": "prepared" if product_package else "legacy-fallback",
     }
+    if product_package:
+        record["product_package"] = product_package
+        package_name = str(product_package.get("product_name") or "").strip()
+        if package_name:
+            record["name"] = package_name
+            record["id"] = stable_id(package_name)
+        package_priority = str(product_package.get("priority") or "").strip().lower()
+        if package_priority in SALES_TIER_WEIGHTS:
+            record["sales_tier"] = package_priority
+            record["sales_weight"] = SALES_TIER_WEIGHTS[package_priority]
+    return record
 
 
 def product_sales_tier(product: dict[str, Any]) -> str:
@@ -133,6 +150,27 @@ def validate_image(path_value: str, label: str) -> str:
     return str(path.resolve())
 
 
+def sha256_file(path_value: str) -> str:
+    digest = hashlib.sha256()
+    with Path(path_value).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def validate_declared_sha256(path_value: str, declared: Any, label: str) -> None:
+    expected = str(declared or "").strip().lower()
+    if not expected:
+        return
+    if not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise MasterPlanError(f"{label} has an invalid declared SHA-256")
+    actual = sha256_file(path_value)
+    if actual != expected:
+        raise MasterPlanError(
+            f"{label} SHA-256 mismatch: expected {expected}, found {actual}"
+        )
+
+
 def validate_image_list(value: Any, label: str) -> list[str]:
     if not isinstance(value, list) or not value:
         raise MasterPlanError(f"{label} needs at least one local image")
@@ -146,6 +184,80 @@ def image_files(path: Path, recursive: bool = False) -> list[str]:
         for value in iterator
         if value.is_file() and value.suffix.lower() in IMAGE_EXTENSIONS
     )
+
+
+def packaged_product_record(product_dir: Path, category: str) -> dict[str, Any] | None:
+    manifest_path = product_dir / "product-views.json"
+    if not manifest_path.is_file():
+        return None
+    payload = read_json(manifest_path)
+    if payload.get("schema_version") != "product-view-contract-v1":
+        raise MasterPlanError(f"Unsupported product package schema: {manifest_path}")
+    view_contract = payload.get("view_contract")
+    views = payload.get("views")
+    derived = payload.get("derived_assets")
+    if not isinstance(view_contract, dict) or view_contract.get("human_reviewed") is not True:
+        raise MasterPlanError(f"Product package is not human-reviewed: {manifest_path}")
+    if not isinstance(views, list) or not 4 <= len(views) <= 6:
+        raise MasterPlanError(f"Product package must contain 4–6 semantic views: {manifest_path}")
+    if not isinstance(derived, list):
+        raise MasterPlanError(f"Product package has no derived assets: {manifest_path}")
+    board_record = next(
+        (
+            item
+            for item in derived
+            if isinstance(item, dict)
+            and item.get("type") == "generation-ready-product-board"
+            and item.get("version") == "standard-v1"
+        ),
+        None,
+    )
+    if not board_record:
+        raise MasterPlanError(f"Product package has no standard-v1 board: {manifest_path}")
+
+    def resolve_package_path(raw: Any, fallback: Path | None = None) -> str:
+        candidate = Path(str(raw)).expanduser() if raw else fallback
+        if candidate is None:
+            raise MasterPlanError(f"Missing product package path in {manifest_path}")
+        if not candidate.is_absolute():
+            candidate = product_dir / candidate
+        return validate_image(str(candidate), f"Product package asset {manifest_path}")
+
+    board_path = resolve_package_path(
+        board_record.get("path"),
+        product_dir / "_derived" / "product-board-standard-v1.jpg",
+    )
+    validate_declared_sha256(
+        board_path,
+        board_record.get("sha256"),
+        f"Product package board {manifest_path}",
+    )
+    semantic_views: list[dict[str, Any]] = []
+    for index, view in enumerate(views, start=1):
+        if not isinstance(view, dict):
+            raise MasterPlanError(f"Invalid semantic view {index} in {manifest_path}")
+        role = str(view.get("role") or "").strip()
+        if not role:
+            raise MasterPlanError(f"Missing semantic role {index} in {manifest_path}")
+        path_value = view.get("semantic_path")
+        fallback = product_dir / "views" / str(view.get("semantic_filename") or "")
+        path = resolve_package_path(path_value, fallback)
+        validate_declared_sha256(
+            path,
+            view.get("sha256"),
+            f"Semantic view {index} in {manifest_path}",
+        )
+        semantic_views.append({**view, "role": role, "semantic_path": path})
+    package = {
+        "manifest_path": str(manifest_path.resolve()),
+        "standard_board_path": board_path,
+        "schema_version": payload["schema_version"],
+        "product_name": payload.get("product_name"),
+        "priority": payload.get("priority"),
+        "view_contract": view_contract,
+        "semantic_views": semantic_views,
+    }
+    return product_record(product_dir.name, [board_path], category, package)
 
 
 def scan_groups(path: Path) -> list[dict[str, Any]]:
@@ -182,14 +294,30 @@ def infer_category(name: str) -> str:
 
 def scan_products(path: Path) -> list[dict[str, Any]]:
     products: list[dict[str, Any]] = []
-    for child in sorted(value for value in path.iterdir() if value.is_dir()):
+    for child in sorted(
+        value
+        for value in path.iterdir()
+        if value.is_dir() and not value.name.startswith((".", "_"))
+    ):
         category = infer_category(child.name)
-        nested = sorted(value for value in child.iterdir() if value.is_dir())
+        nested = sorted(
+            value
+            for value in child.iterdir()
+            if value.is_dir() and not value.name.startswith((".", "_"))
+        )
         if category != "other" and nested:
             for product_dir in nested:
+                packaged = packaged_product_record(product_dir, category)
+                if packaged:
+                    products.append(packaged)
+                    continue
                 images = image_files(product_dir, recursive=True)
                 if images:
                     products.append(product_record(product_dir.name, images, category))
+            continue
+        packaged = packaged_product_record(child, category)
+        if packaged:
+            products.append(packaged)
             continue
         images = image_files(child, recursive=True)
         if images:
@@ -348,6 +476,17 @@ def validate_manifest(manifest: dict[str, Any], manifest_path: Path) -> None:
         if category not in PRODUCT_SLOTS:
             raise MasterPlanError(f"Product {product_id} has unsupported category: {category}")
         validate_image_list(product.get("images"), f"Product {product_id}")
+        package_status = str(product.get("product_package_status") or "legacy-fallback")
+        if package_status not in {"prepared", "legacy-fallback"}:
+            raise MasterPlanError(f"Product {product_id} has invalid product_package_status")
+        if package_status == "prepared":
+            package = product.get("product_package")
+            if not isinstance(package, dict):
+                raise MasterPlanError(f"Prepared product {product_id} is missing product_package")
+            validate_image(required_text(package, "standard_board_path", f"Product {product_id} package"), f"Product {product_id} standard board")
+            manifest_path = Path(required_text(package, "manifest_path", f"Product {product_id} package"))
+            if not manifest_path.is_absolute() or not manifest_path.is_file():
+                raise MasterPlanError(f"Product {product_id} package manifest not found: {manifest_path}")
         normalized_tags(product)
         sales_tier = product_sales_tier(product)
         sales_weight = product.get("sales_weight", SALES_TIER_WEIGHTS[sales_tier])
@@ -609,13 +748,17 @@ def build_attachments(
         if product_id in seen_products:
             continue
         seen_products.add(product_id)
-        for path in products[product_id]["images"]:
+        product = products[product_id]
+        for path in product["images"]:
+            package = product.get("product_package") if product.get("product_package_status") == "prepared" else None
             attachments.append(
                 {
                     "index": len(attachments) + 1,
                     "role": f"product:{slot}",
                     "id": product_id,
                     "path": path,
+                    "product_package_status": product.get("product_package_status", "legacy-fallback"),
+                    "product_manifest": package.get("manifest_path") if package else None,
                 }
             )
     return attachments

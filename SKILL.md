@@ -31,6 +31,9 @@ Master owns:
 
 - reference classification, evidence, confidence, and branch routing;
 - source lineage and authoritative model/product metadata;
+- validation and propagation of Source Products Collector package lineage;
+  Master consumes semantic view roles and the prebuilt standard Product Board
+  without reclassifying front/back or rebuilding the ordinary board;
 - batch-level sales-tier strategy, product frequency, reuse, diversity, hero
   allocation, and compatibility;
 - task-folder creation, unified plan schema, backend selection, and delivery
@@ -82,7 +85,12 @@ ready jobs continue.
 1. Resolve planning-only versus generation and backend.
 2. Create or resume exactly one dated task folder under
    `/Users/tianyuli/Codex Projects/AIGC/`.
-3. Inventory unified references, products, and conditional model cards.
+3. Inventory unified references, products, and conditional model cards. For
+   every product, prefer a validated Source Products Collector package:
+   `product-views.json` plus `_derived/product-board-standard-v1.jpg`. Record
+   the manifest, board, semantic-view contract, and hashes in authoritative
+   product metadata. Do not recursively treat `views/` and `_derived/` as
+   separate product images.
 4. Parse leading `高` / `中` / `低` product markers into structured sales
    metadata; keep official names clean.
 5. Visually classify every reference and set `pipeline_branch` plus the three
@@ -99,6 +107,11 @@ ready jobs continue.
 10. Write `run/plan.json`, `run/current-assets.json`, and `run/prompts.jsonl`.
 11. Route the unified plan to Imagen or Lovart.
 12. Validate final ratios/counts, then invoke Naming and optional Grain.
+
+When a legacy product folder has no valid package, keep the existing raw-view
+compatibility path for that run and record `product_package_status = legacy-fallback`.
+Do not pretend the folder was preprocessed. Prefer sending it through
+`pisr-source-products-collector` once so later jobs reuse the package.
 
 Read [routing.md](references/routing.md) for ambiguous examples,
 [styling-and-matching.md](references/styling-and-matching.md) before curation,
@@ -144,6 +157,9 @@ python3 "$MASTER" plan \
 - Graphic-composite jobs contain modules, ratio-specific layout intent,
   protected zones, collision QA, and no non-uniform scaling.
 - Master retains batch-level sales strategy and complete official metadata.
+- Every packaged product retains `product-views.json`, standard-board, and
+  semantic-view lineage; downstream branches and executors can distinguish a
+  reusable package from a recorded legacy fallback.
 - Branches do not select backends or create task folders.
 - Every final job remains traceable from reference through branch and executor
   to Naming.

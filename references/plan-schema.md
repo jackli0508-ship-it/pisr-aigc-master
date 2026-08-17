@@ -52,6 +52,40 @@ Allowed ready branches are `on-model`, `product-focused`, and
 `branch_plan` is specialist-owned. Master owns its approved model/product IDs
 and may validate but not silently revise them.
 
+## Product package lineage
+
+For a product prepared by `pisr-source-products-collector`, preserve this
+minimum metadata in the product catalog copied to `current-assets.json`:
+
+```json
+{
+  "id": "product-id",
+  "name": "Official Product Name",
+  "images": ["/absolute/product/_derived/product-board-standard-v1.jpg"],
+  "product_package_status": "prepared",
+  "product_package": {
+    "manifest_path": "/absolute/product/product-views.json",
+    "standard_board_path": "/absolute/product/_derived/product-board-standard-v1.jpg",
+    "schema_version": "product-view-contract-v1",
+    "view_contract": {
+      "front_available": true,
+      "back_available": false,
+      "human_reviewed": true
+    },
+    "semantic_views": []
+  }
+}
+```
+
+For a validated package, `images` contains the reusable standard board, not a
+recursive mixture of raw views, semantic copies, and derived boards. Branches
+read exact orientation/detail evidence from `product_package.semantic_views`.
+Executors receive the standard board as the normal compact attachment.
+
+For an unprepared legacy product, keep the old raw `images` list and set
+`product_package_status = legacy-fallback`. This compatibility state must not
+be mistaken for a prepared package or silently written back as one.
+
 ## Compatibility
 
 - Keep `subject_mode`, `format_type`, `reference_mode`, `scene`, `model`,
