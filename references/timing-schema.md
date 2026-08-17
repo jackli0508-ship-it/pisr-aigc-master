@@ -68,6 +68,21 @@ Use `job_id`, `ratio`, and `attempt` for job-specific events. Use metadata for
 non-sensitive operational facts such as active concurrency limit, result
 method, gate outcome, or throttle kind. Never store credentials or full prompts.
 
+Use these terminal statuses for stalled native attempts:
+
+- `timed_out`: the soft lease expired and the executor quarantined the attempt;
+- `cancelled`: cancellation was explicitly confirmed before a result arrived;
+- `superseded`: the attempt returned after another valid attempt had already
+  become the winner.
+
+Keep the original native-call event tied to its exact attempt. When a timeout
+is detected, finish that event as `timed_out` with cancellation state and soft
+lease in metadata. A later provider callback may add a separate diagnostic
+event or update attempt state, but it must never rewrite an accepted result.
+Record a confirmed cancellation or late losing result with its own terminal
+status so wall-clock analysis can distinguish service latency, cancellation,
+and duplicate work.
+
 ## Commands
 
 ```bash
@@ -83,6 +98,11 @@ python3 "$TIMER" start --path "$TIMINGS" \
 
 python3 "$TIMER" finish --path "$TIMINGS" --event-id evt-... \
   --status succeeded
+
+# A six-minute lease expired; the attempt is quarantined for controlled retry.
+python3 "$TIMER" finish --path "$TIMINGS" --event-id evt-... \
+  --status timed_out \
+  --metadata-json '{"soft_timeout_seconds":360,"cancel_state":"unknown"}'
 
 python3 "$TIMER" finalize --path "$TIMINGS"
 ```

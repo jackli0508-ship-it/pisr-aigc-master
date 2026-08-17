@@ -221,7 +221,17 @@ def parser() -> argparse.ArgumentParser:
     finish.add_argument("--path", required=True)
     finish.add_argument("--event-id", required=True)
     finish.add_argument(
-        "--status", choices=("succeeded", "failed", "throttled", "skipped"), required=True
+        "--status",
+        choices=(
+            "succeeded",
+            "failed",
+            "throttled",
+            "skipped",
+            "timed_out",
+            "cancelled",
+            "superseded",
+        ),
+        required=True,
     )
     finish.add_argument("--metadata-json")
     finish.set_defaults(func=command_finish)

@@ -99,6 +99,34 @@ class RunTimingTests(unittest.TestCase):
         with self.assertRaises(TIMING.TimingError):
             self.run_quietly(TIMING.command_finalize, path=str(self.path))
 
+    def test_stalled_attempt_statuses_remain_distinct_in_summary(self) -> None:
+        self.initialize()
+        for attempt, status in enumerate(
+            ("timed_out", "cancelled", "superseded"), start=1
+        ):
+            event = json.loads(
+                self.run_quietly(
+                    TIMING.command_start,
+                    path=str(self.path),
+                    stage="imagen.anchor-generation",
+                    job_id="job-stall-test",
+                    ratio="9x16",
+                    attempt=attempt,
+                    metadata_json=None,
+                )
+            )
+            self.run_quietly(
+                TIMING.command_finish,
+                path=str(self.path),
+                event_id=event["event_id"],
+                status=status,
+                metadata_json=None,
+            )
+        counts = self.document()["summary"]["status_event_counts"]
+        self.assertEqual(counts["timed_out"], 1)
+        self.assertEqual(counts["cancelled"], 1)
+        self.assertEqual(counts["superseded"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

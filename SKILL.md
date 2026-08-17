@@ -40,7 +40,9 @@ Master owns:
   orchestration;
 - one shared `run/timings.json` contract for stage, job, ratio, retry, and
   downstream-handoff timing; Master initializes and finalizes the run clock,
-  while each owner records only its own stages;
+  while each owner records only its own stages; the contract preserves
+  `timed_out`, `cancelled`, and `superseded` native attempts so Imagen stall
+  recovery remains measurable without changing creative decisions;
 - final count, ratio, pairing, Naming, and optional Grain handoff.
 
 Specialist branches own scene-specific analysis, prompts, module plans, and
