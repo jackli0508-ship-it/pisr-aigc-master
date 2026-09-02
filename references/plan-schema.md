@@ -14,6 +14,30 @@ Every generation plan also records the shared timing file:
 }
 ```
 
+Record the selected executor and its product-reference policy at the plan
+root:
+
+```json
+{
+  "backend": "lovart",
+  "product_reference_policy": {
+    "mode": "original-product-views",
+    "derived_assets_allowed": false,
+    "missing_original_views_action": "error"
+  }
+}
+```
+
+For `backend = lovart`, every product attachment must resolve to an original
+file in the product's `views/` lineage. Prepared packages use
+`product_package.semantic_views[].semantic_path`; legacy packages exclude any
+path under `_derived`. If an attachment limit requires curation, keep only
+angle- and detail-relevant original views and record that selection. Never
+silently substitute a product board.
+
+For `backend = imagen`, the standard Product Board remains the normal compact
+attachment.
+
 Master initializes it before planning; stage owners append events without
 resetting the file. See [timing-schema.md](timing-schema.md).
 
@@ -102,10 +126,11 @@ minimum metadata in the product catalog copied to `current-assets.json`:
 }
 ```
 
-For a validated package, `images` contains the reusable standard board, not a
-recursive mixture of raw views, semantic copies, and derived boards. Branches
-read exact orientation/detail evidence from `product_package.semantic_views`.
-Executors receive the standard board as the normal compact attachment.
+For a validated package, catalog-level `images` contains the reusable standard
+board, not a recursive mixture of raw views, semantic copies, and derived
+boards. Branches read exact orientation/detail evidence from
+`product_package.semantic_views`. Imagen receives the board as the normal
+compact attachment; Lovart receives the original semantic view paths instead.
 
 For an unprepared legacy product, keep the old raw `images` list and set
 `product_package_status = legacy-fallback`. This compatibility state must not
@@ -116,6 +141,8 @@ be mistaken for a prepared package or silently written back as one.
 - Keep `subject_mode`, `format_type`, `reference_mode`, `scene`, `model`,
   `look`, `attachments`, and `prompt` for current Imagen/Lovart compatibility.
 - Keep official product names, sales metadata, and complete `look.items`.
+- Keep `backend`, `product_reference_policy`, and per-attachment
+  `product_reference_source` so executor lineage is auditable.
 - Keep all user-facing outputs flat in `results/`.
 - Manifests use `manifest_version = 3`; planner outputs use
   `planner_version = 3`.

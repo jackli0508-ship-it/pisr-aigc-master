@@ -30,6 +30,7 @@ REFERENCE_MODES = {"locked-composition", "vibe-reference"}
 READY_SUBJECT_MODES = {"on-model", "product-only"}
 PIPELINE_BRANCHES = {"on-model", "product-focused", "graphic-composite", "unclassified"}
 READY_PIPELINE_BRANCHES = {"on-model", "product-focused", "graphic-composite"}
+BACKENDS = {"imagen", "lovart"}
 BRANCH_SKILLS = {
     "on-model": "pisr-aigc-on-model",
     "product-focused": "pisr-aigc-product-focused",
@@ -424,6 +425,9 @@ def validate_manifest(manifest: dict[str, Any], manifest_path: Path) -> None:
     if manifest.get("manifest_version") != 3:
         raise MasterPlanError("Master V3 requires manifest_version=3")
     required_text(manifest, "campaign_id", "Manifest")
+    backend = str(manifest.get("backend") or "imagen").strip().lower()
+    if backend not in BACKENDS:
+        raise MasterPlanError(f"Unsupported backend: {backend}")
     target = manifest.get("target_count", 1)
     if not isinstance(target, int) or not 1 <= target <= 100:
         raise MasterPlanError("target_count must be an integer from 1 to 100")
@@ -807,11 +811,65 @@ def attachment_range(start: int, count: int) -> str:
     return f"附件 {start}" if count == 1 else f"附件 {start}–{start + count - 1}"
 
 
+def product_reference_paths(
+    product: dict[str, Any], backend: str
+) -> tuple[list[str], str, dict[str, str]]:
+    """Compile executor-specific product references from one package lineage."""
+    if backend not in BACKENDS:
+        raise MasterPlanError(f"Unsupported backend: {backend}")
+    if backend == "imagen":
+        source = (
+            "standard-product-board"
+            if product.get("product_package_status") == "prepared"
+            else "legacy-raw-product-images"
+        )
+        return list(product["images"]), source, {}
+
+    package = (
+        product.get("product_package")
+        if product.get("product_package_status") == "prepared"
+        else None
+    )
+    semantic_roles: dict[str, str] = {}
+    if package:
+        paths: list[str] = []
+        for view in package.get("semantic_views", []):
+            path = str(view.get("semantic_path") or "").strip()
+            if not path:
+                continue
+            if "_derived" in Path(path).parts:
+                raise MasterPlanError(
+                    f"Lovart product {product['id']} semantic view points to _derived: {path}"
+                )
+            paths.append(path)
+            semantic_roles[path] = str(view.get("role") or "original-view")
+        if not paths:
+            raise MasterPlanError(
+                f"Lovart product {product['id']} has no original semantic views"
+            )
+        return paths, "original-product-views", semantic_roles
+
+    candidates = [
+        str(path)
+        for path in product.get("images", [])
+        if "_derived" not in Path(str(path)).parts
+    ]
+    view_candidates = [path for path in candidates if "views" in Path(path).parts]
+    paths = view_candidates or candidates
+    if not paths:
+        raise MasterPlanError(
+            f"Lovart product {product['id']} has no original product views; "
+            "derived fallback requires explicit user approval"
+        )
+    return paths, "legacy-original-product-views", semantic_roles
+
+
 def build_attachments(
     reference: dict[str, Any],
     model: dict[str, Any] | None,
     look: dict[str, Any],
     products: dict[str, dict[str, Any]],
+    backend: str = "imagen",
 ) -> list[dict[str, Any]]:
     attachments = [
         {"index": 1, "role": "source-reference", "id": reference["id"], "path": reference["image"]}
@@ -827,7 +885,10 @@ def build_attachments(
             continue
         seen_products.add(product_id)
         product = products[product_id]
-        for path in product["images"]:
+        paths, reference_source, semantic_roles = product_reference_paths(
+            product, backend
+        )
+        for path in paths:
             package = product.get("product_package") if product.get("product_package_status") == "prepared" else None
             attachments.append(
                 {
@@ -837,6 +898,8 @@ def build_attachments(
                     "path": path,
                     "product_package_status": product.get("product_package_status", "legacy-fallback"),
                     "product_manifest": package.get("manifest_path") if package else None,
+                    "product_reference_source": reference_source,
+                    "semantic_view_role": semantic_roles.get(path),
                 }
             )
     return attachments
@@ -1064,6 +1127,7 @@ def command_init(args: argparse.Namespace) -> None:
     manifest = {
         "manifest_version": 3,
         "campaign_id": stable_id(args.campaign_id or products_dir.name),
+        "backend": args.backend,
         "target_count": args.target_count,
         "models": [
             {
@@ -1096,7 +1160,10 @@ def command_init(args: argparse.Namespace) -> None:
 def command_plan(args: argparse.Namespace) -> None:
     manifest_path = Path(args.manifest).expanduser().resolve()
     manifest = read_json(manifest_path)
+    if args.backend:
+        manifest["backend"] = args.backend
     validate_manifest(manifest, manifest_path)
+    backend = str(manifest.get("backend") or "imagen").strip().lower()
     products = {item["id"]: item for item in manifest["products"]}
     selected = choose_pairings(manifest)
     diversity_records, diversity_summary = combination_diversity_records(manifest, selected)
@@ -1118,7 +1185,9 @@ def command_plan(args: argparse.Namespace) -> None:
             "model": model,
             "look": look,
             **diversity,
-            "attachments": build_attachments(reference, model, look, products),
+            "attachments": build_attachments(
+                reference, model, look, products, backend=backend
+            ),
         }
         job["branch_plan"] = build_branch_plan(job)
         job["prompt"] = build_prompt(manifest, job, products)
@@ -1137,6 +1206,18 @@ def command_plan(args: argparse.Namespace) -> None:
         "manifest_version": 3,
         "campaign_id": manifest["campaign_id"],
         "manifest_fingerprint": fingerprint,
+        "backend": backend,
+        "product_reference_policy": {
+            "mode": (
+                "original-product-views"
+                if backend == "lovart"
+                else "standard-product-board"
+            ),
+            "derived_assets_allowed": backend != "lovart",
+            "missing_original_views_action": (
+                "error" if backend == "lovart" else "legacy-fallback"
+            ),
+        },
         "pairing_count": len(jobs),
         "target_count": len(jobs),
         "timing": {
@@ -1150,6 +1231,7 @@ def command_plan(args: argparse.Namespace) -> None:
     current_assets = {
         "manifest_version": 3,
         "campaign_id": manifest["campaign_id"],
+        "backend": backend,
         "models": manifest.get("models", []),
         "source_references": manifest["source_references"],
         "scenes": manifest["source_references"],
@@ -1193,11 +1275,13 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("--products-dir", required=True)
     init.add_argument("--output", required=True)
     init.add_argument("--campaign-id", default="")
+    init.add_argument("--backend", choices=sorted(BACKENDS), default="imagen")
     init.add_argument("--target-count", type=int, default=48)
     init.set_defaults(func=command_init)
     plan = commands.add_parser("plan", help="validate curated V3 looks and build routed jobs")
     plan.add_argument("--manifest", required=True)
     plan.add_argument("--output-dir", required=True)
+    plan.add_argument("--backend", choices=sorted(BACKENDS))
     plan.set_defaults(func=command_plan)
     return result
 
